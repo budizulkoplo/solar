@@ -9,7 +9,14 @@
             .pm-rich-content a { overflow-wrap: anywhere; }
             .pm-comment { padding: 12px; border: 1px solid #e5e7eb; border-radius: 9px; background: #fbfcfe; }
             .pm-comment + .pm-comment { margin-top: 9px; }
+            .pm-rich-surface { border-color: #ced4da; background: #fff; }
+            .pm-rich-surface .ql-editor { min-height: 150px; font-size: 14px; }
+            .pm-rich-surface .ql-editor img { max-width: 100%; height: auto; }
+            .pm-rich-toolbar .ql-attach { width: auto; padding: 3px 7px; }
         </style>
+    </x-slot>
+    <x-slot name="jscustom">
+        @include('pm.partials.rich-editor-script')
     </x-slot>
 
     <div class="app-content-header"><div class="container-fluid d-flex justify-content-between align-items-center gap-2"><div><h3 class="mb-0">{{ $task->title }}</h3><small class="text-muted">{{ $task->project->name }} / {{ $task->stage?->name ?: '-' }}</small></div><div class="d-flex gap-2"><a href="{{ route('pm.projects.board', $task->project) }}" class="btn btn-outline-secondary btn-sm">Kembali ke Board</a>@if($canEditTask)<a href="{{ route('pm.tasks.edit', $task) }}" class="btn btn-primary btn-sm"><i class="bi bi-pencil me-1"></i>Edit</a>@endif</div></div></div>
@@ -24,7 +31,18 @@
                     @forelse($task->comments as $comment)
                         <div class="pm-comment"><div class="d-flex justify-content-between gap-2"><strong>{{ $comment->user?->name ?: 'User' }}</strong><small class="text-muted">{{ $comment->created_at?->format('d/m/Y H:i') }}</small></div><div class="pm-rich-content mt-2">{!! \App\Support\PmHtml::sanitize($comment->message) !!}</div>@if((int) $comment->user_id === (int) auth()->id() || auth()->user()->hasAnyRole(['superadmin','admin']))<div class="mt-2"><form method="POST" action="{{ route('pm.tasks.comments.destroy', [$task, $comment]) }}" onsubmit="return confirm('Hapus komentar ini?')">@csrf @method('DELETE')<button class="btn btn-sm btn-outline-danger">Hapus</button></form></div>@endif</div>
                     @empty <div class="text-muted">Belum ada diskusi.</div>@endforelse
-                    <form method="POST" action="{{ route('pm.tasks.comments.store', $task) }}" class="mt-3">@csrf<textarea name="message" class="form-control mb-2" rows="3" placeholder="Tulis komentar..." required></textarea><button class="btn btn-primary btn-sm"><i class="bi bi-send me-1"></i>Kirim Komentar</button></form>
+                    <form method="POST" action="{{ route('pm.tasks.comments.store', $task) }}" class="mt-3">@csrf
+                        @include('pm.partials.rich-editor', [
+                            'fieldName' => 'message',
+                            'fieldId' => 'pm-comment-message',
+                            'initialContent' => \App\Support\PmHtml::sanitize(old('message')),
+                            'taskId' => $task->id,
+                            'required' => true,
+                        ])
+                        @error('message')<div class="text-danger small mt-1">{{ $message }}</div>@enderror
+                        <div class="form-text mb-2">Tulis komentar, sisipkan gambar, atau lampirkan file dengan ikon klip.</div>
+                        <button class="btn btn-primary btn-sm mt-2"><i class="bi bi-send me-1"></i>Kirim Komentar</button>
+                    </form>
                 </div></div>
             </div>
             <div class="col-xl-4">

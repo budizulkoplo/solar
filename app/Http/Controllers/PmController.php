@@ -448,11 +448,11 @@ class PmController extends Controller
     {
         abort_unless($this->canViewTask($task), 403);
 
-        $data = $request->validate(['message' => ['required', 'string', 'max:5000']]);
+        $data = $request->validate(['message' => ['required', 'string', 'max:20000']]);
         PmTaskComment::create([
             'task_id' => $task->id,
             'user_id' => auth()->id(),
-            'message' => trim(strip_tags($data['message'])),
+            'message' => PmHtml::sanitize($data['message']),
         ]);
 
         return back()->with('success', 'Komentar berhasil ditambahkan.');
@@ -463,8 +463,8 @@ class PmController extends Controller
         abort_unless($this->canViewTask($task), 403);
         $this->ensureCommentBelongsToTask($task, $comment);
         abort_unless((int) $comment->user_id === (int) auth()->id() || $this->isAdmin(), 403);
-        $data = $request->validate(['message' => ['required', 'string', 'max:5000']]);
-        $comment->update(['message' => trim(strip_tags($data['message']))]);
+        $data = $request->validate(['message' => ['required', 'string', 'max:20000']]);
+        $comment->update(['message' => PmHtml::sanitize($data['message'])]);
 
         return back()->with('success', 'Komentar berhasil diperbarui.');
     }
@@ -501,6 +501,42 @@ class PmController extends Controller
 
         return response()->json([
             'url' => Storage::disk('public')->url($path),
+        ]);
+    }
+
+    public function uploadEditorMedia(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'project_id' => ['nullable', 'integer', 'required_without:task_id'],
+            'task_id' => ['nullable', 'integer', 'required_without:project_id'],
+            'kind' => ['required', Rule::in(['image', 'attachment'])],
+            'upload' => ['required', 'file', 'max:20480'],
+        ]);
+
+        if (!empty($data['task_id'])) {
+            $task = PmTask::findOrFail($data['task_id']);
+            abort_unless($this->canViewTask($task), 403);
+        } else {
+            $this->visibleProjects()->findOrFail($data['project_id']);
+        }
+
+        $file = $data['upload'];
+        if ($data['kind'] === 'image') {
+            $request->validate([
+                'upload' => ['image', 'mimes:jpg,jpeg,png,gif,webp,avif', 'max:5120'],
+            ]);
+        } else {
+            $request->validate([
+                'upload' => ['mimes:jpg,jpeg,png,gif,webp,avif,pdf,doc,docx,xls,xlsx,ppt,pptx,txt,csv,zip,rar,7z,mp3,wav,mp4,mov', 'max:20480'],
+            ]);
+        }
+
+        $extension = strtolower($file->extension() ?: 'bin');
+        $path = $file->storeAs('pm-attachments/editor', Str::uuid().'.'.$extension, 'public');
+
+        return response()->json([
+            'url' => Storage::disk('public')->url($path),
+            'name' => $file->getClientOriginalName(),
         ]);
     }
 
