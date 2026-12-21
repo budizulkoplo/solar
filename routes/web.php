@@ -336,6 +336,7 @@ Route::middleware(['auth', 'verified', 'check.project'])->group(function () {
 
             // CRUD operations
             Route::post('store/{type}', [ProjectController::class,'store'])->name('transaksi.project.store');
+            Route::get('{id}/print', [ProjectController::class, 'printReceipt'])->name('transaksi.project.print');
             Route::get('{id}', [ProjectController::class,'show'])->name('transaksi.project.show');
             Route::get('{id}/edit', [ProjectController::class,'edit'])->name('transaksi.project.edit');
             Route::put('{id}/{type}', [ProjectController::class,'update'])->name('transaksi.project.update');

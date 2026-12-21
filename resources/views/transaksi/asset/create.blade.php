@@ -125,8 +125,8 @@
                                                        name="transactions[0][jml]" value="1" min="1" required>
                                             </td>
                                             <td>
-                                                <input type="number" class="form-control form-control-sm text-end" 
-                                                       name="transactions[0][nominal]" value="0" min="0" step="1000" required>
+                                                <input type="text" inputmode="numeric" class="form-control form-control-sm text-end"
+                                                       name="transactions[0][nominal]" value="0" required>
                                             </td>
                                             <td>
                                                 <input type="text" class="form-control form-control-sm text-end total-trans" 
@@ -151,8 +151,8 @@
                                             <td colspan="2">
                                                 <div class="input-group input-group-sm">
                                                     <span class="input-group-text">PPN</span>
-                                                    <input type="number" class="form-control form-control-sm text-end" 
-                                                           name="ppn" id="ppn" value="0" min="0">
+                                                    <input type="text" inputmode="numeric" class="form-control form-control-sm text-end"
+                                                           name="ppn" id="ppn" value="0">
                                                 </div>
                                             </td>
                                             <td class="text-end"><strong>PPN:</strong></td>
@@ -165,8 +165,8 @@
                                         <tr>
                                             <td colspan="3" class="text-end"><strong>Diskon:</strong></td>
                                             <td colspan="2">
-                                                <input type="number" class="form-control form-control-sm text-end" 
-                                                       name="diskon" id="diskon" value="0" min="0">
+                                                <input type="text" inputmode="numeric" class="form-control form-control-sm text-end"
+                                                       name="diskon" id="diskon" value="0">
                                             </td>
                                             <td></td>
                                         </tr>
@@ -249,10 +249,11 @@
             function parseNumber(str) {
                 return parseFloat(str.replace(/[^\d.-]/g, '')) || 0;
             }
-            
-            // Round to nearest thousand
-            function roundToThousand(num) {
-                return Math.round(num / 1000) * 1000;
+
+            function parseCurrency(str) {
+                let value = String(str || '').trim();
+                let amount = parseInt(value.replace(/\D/g, ''), 10) || 0;
+                return value.startsWith('-') ? -amount : amount;
             }
             
             // Calculate totals
@@ -263,7 +264,7 @@
                 $('input[name*="[nominal]"]').each(function() {
                     let row = $(this).closest('tr');
                     let qty = parseNumber(row.find('input[name*="[jml]"]').val());
-                    let nominal = parseNumber($(this).val());
+                    let nominal = parseCurrency($(this).val());
                     let total = qty * nominal;
                     
                     row.find('.total-trans').val(formatNumber(total));
@@ -274,11 +275,11 @@
                 $('#inputSubtotal').val(subtotal);
                 
                 // Calculate PPN
-                let ppn = parseNumber($('#ppn').val());
+                let ppn = parseCurrency($('#ppn').val());
                 $('#ppnDisplay').val(formatNumber(ppn));
                 
                 // Calculate grand total
-                let diskon = parseNumber($('#diskon').val());
+                let diskon = parseCurrency($('#diskon').val());
                 let grandTotal = subtotal + ppn - diskon;
                 $('#grandTotal').val(grandTotal);
                 
@@ -301,7 +302,7 @@
                     
                     // Update harga perolehan per asset
                     $('.harga-perolehan-input').each(function() {
-                        $(this).val(formatNumber(average.toFixed(2)));
+                        $(this).val(formatNumber(average));
                     });
                 } else {
                     $('#averagePerAsset').val('0');
@@ -331,8 +332,8 @@
                                    name="transactions[${transactionCounter}][jml]" value="1" min="1" required>
                         </td>
                         <td>
-                            <input type="number" class="form-control form-control-sm text-end" 
-                                   name="transactions[${transactionCounter}][nominal]" value="0" min="0" step="1000" required>
+                            <input type="text" inputmode="numeric" class="form-control form-control-sm text-end"
+                                   name="transactions[${transactionCounter}][nominal]" value="0" required>
                         </td>
                         <td>
                             <input type="text" class="form-control form-control-sm text-end total-trans" 
@@ -390,9 +391,8 @@
                                 </div>
                                 <div class="col-md-6">
                                     <label class="form-label">Nilai Residu</label>
-                                    <input type="number" class="form-control form-control-sm" 
                                            name="assets[${assetCounter}][nilai_residu]" 
-                                           value="0" min="0" step="1000">
+                                           value="0">
                                 </div>
                                 <div class="col-md-6">
                                     <label class="form-label">Metode Penyusutan *</label>
@@ -458,14 +458,6 @@
                 calculateTotals();
             });
             
-            // Round to thousand on blur for nominal and nilai residu
-            $(document).on('blur', 'input[name*="[nominal]"], input[name*="[nilai_residu]"]', function() {
-                let val = parseNumber($(this).val());
-                let rounded = roundToThousand(val);
-                $(this).val(rounded);
-                calculateTotals();
-            });
-            
             // Submit form
             $('#frmAssetTransaction').submit(function(e) {
                 e.preventDefault();
@@ -485,6 +477,9 @@
                 
                 // Submit form
                 let formData = new FormData(this);
+                $('input[name*="[nominal]"], input[name="ppn"], input[name="diskon"], input[name*="[nilai_residu]"]').each(function() {
+                    formData.set(this.name, parseCurrency($(this).val()));
+                });
                 
                 Swal.fire({
                     title: 'Simpan Transaksi?',

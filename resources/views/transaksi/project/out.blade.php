@@ -230,7 +230,7 @@
                                                 </select>
                                             </td>
                                             <td>
-                                                <input type="number"  class="form-control form-control-sm" 
+                                                <input type="text" inputmode="decimal" class="form-control form-control-sm"
                                                        id="diskonValue" placeholder="Nilai" style="display:none;">
                                             </td>
                                             <td class="text-end"><strong>Diskon:</strong></td>
@@ -741,15 +741,18 @@
 
             let autoNumericInstances = [];
 
-            // ============= INIT AUTO NUMERIC =============
-            function initAutoNumeric() {
+            function destroyAutoNumericInstances() {
                 autoNumericInstances.forEach(instance => {
                     if (instance && typeof instance.destroy === 'function') {
                         try { instance.destroy(); } catch(e) {}
                     }
                 });
                 autoNumericInstances = [];
+                $('#frmNota .auto-numeric-initialized').removeClass('auto-numeric-initialized auto-numeric-input');
+            }
 
+            // ============= INIT AUTO NUMERIC =============
+            function initAutoNumeric() {
                 $('.nominal').each(function() {
                     if ($(this).length) {
                         try {
@@ -778,19 +781,6 @@
                     }
                 }
 
-                if ($('#diskonValue').length) {
-                    try {
-                        $('#diskonValue').attr('type', 'text');
-                        if (!$('#diskonValue').hasClass('auto-numeric-initialized')) {
-                            let instance = new AutoNumeric('#diskonValue', autoNumericOptionsDecimal);
-                            autoNumericInstances.push(instance);
-                            $('#diskonValue').addClass('auto-numeric-initialized auto-numeric-input');
-                        }
-                    } catch (e) {
-                        console.error('Error init diskon:', e);
-                    }
-                }
-
                 const displayFields = ['#subtotal', '#ppnDisplay', '#diskonDisplay', '#grandTotal'];
                 displayFields.forEach(fieldId => {
                     if ($(fieldId).length && !$(fieldId).hasClass('auto-numeric-initialized')) {
@@ -811,6 +801,11 @@
                 if (!angka && angka !== 0) return '0';
                 let num = parseFloat(angka) || 0;
                 return Math.round(num).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+            }
+
+            function formatIntegerInput(value) {
+                const digits = String(value == null ? '' : value).replace(/\D/g, '');
+                return digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
             }
 
             function formatQtyInput(value) {
@@ -979,6 +974,7 @@
 
             // ============= RESET FORM =============
             function resetForm() {
+                destroyAutoNumericInstances();
                 $('#frmNota')[0].reset();
                 $('#idNota').val('');
                 $('#oldRekening').val('');
@@ -1310,7 +1306,7 @@
                                             </td>
                                             <td><input type="text" class="form-control form-control-sm" name="transactions[${index}][description]" value="${transaction.description || ''}" required></td>
                                             <td><input type="number" class="form-control form-control-sm text-end jml" name="transactions[${index}][jml]" value="${formatQtyInput(transaction.jml || 1)}" min="1"></td>
-                                            <td><input type="text" class="form-control form-control-sm text-end nominal" name="transactions[${index}][nominal]" value="${formatNumber(transaction.nominal || 0)}"></td>
+                                            <td><input type="text" class="form-control form-control-sm text-end nominal" name="transactions[${index}][nominal]" value="${Number(transaction.nominal) || 0}"></td>
                                             <td><input type="text" class="form-control form-control-sm text-end total" name="transactions[${index}][total]" value="${formatNumber(transaction.total || 0)}" readonly></td>
                                             <td><button type="button" class="btn btn-sm btn-danger removeRow">x</button></td>
                                         </tr>
@@ -1343,7 +1339,7 @@
                             // Set diskon
                             if (nota.diskon && nota.diskon > 0) {
                                 $('#diskonType').val('nominal');
-                                $('#diskonValue').show().val(nota.diskon);
+                                $('#diskonValue').show().val(formatIntegerInput(Number(nota.diskon) || 0));
                             }
                             
                             setTimeout(() => {
@@ -1360,6 +1356,14 @@
                             
                             setTimeout(() => {
                                 initAutoNumeric();
+                                transactions.forEach((transaction, index) => {
+                                    const input = $('#tblDetail tbody tr').eq(index).find('.nominal')[0];
+                                    const instance = AutoNumeric.getAutoNumericElement(input);
+                                    if (instance) {
+                                        instance.set(Number(transaction.nominal) || 0);
+                                    }
+                                });
+                                calculateSubtotal();
                                 initializeSelect2();
                                 initCustomerSelect();
                             }, 500);
@@ -1504,6 +1508,21 @@
             });
 
             $(document).on('input', '#diskonValue', function() {
+                if ($('#diskonType').val() === 'nominal') {
+                    const cursorPosition = this.selectionStart;
+                    const digitsBeforeCursor = this.value.slice(0, cursorPosition).replace(/\D/g, '').length;
+                    this.value = formatIntegerInput(this.value);
+
+                    let nextCursorPosition = 0;
+                    let digitsCounted = 0;
+                    while (nextCursorPosition < this.value.length && digitsCounted < digitsBeforeCursor) {
+                        if (/\d/.test(this.value.charAt(nextCursorPosition))) {
+                            digitsCounted++;
+                        }
+                        nextCursorPosition++;
+                    }
+                    this.setSelectionRange(nextCursorPosition, nextCursorPosition);
+                }
                 calculateGrandTotal();
             });
 
@@ -1511,15 +1530,7 @@
                 let val = $(this).val();
                 if (val) {
                     $('#diskonValue').show();
-                    if (!$('#diskonValue').hasClass('auto-numeric-initialized')) {
-                        $('#diskonValue').attr('type', 'text');
-                        try {
-                            let instance = new AutoNumeric('#diskonValue', autoNumericOptionsDecimal);
-                            autoNumericInstances.push(instance);
-                            $('#diskonValue').addClass('auto-numeric-initialized auto-numeric-input');
-                        } catch(e) {}
-                    }
-                    $('#diskonValue').val('0');
+                    $('#diskonValue').val('');
                 } else {
                     $('#diskonValue').hide().val('');
                     $('#diskonDisplay').val('0');

@@ -67,10 +67,14 @@ class ProjectController extends Controller
                 $deleteBtn = $canDelete ? 
                     '<button class="btn btn-sm btn-danger delete-btn" data-id="'.$row->id.'"><i class="bi bi-trash"></i></button>' :
                     '<button class="btn btn-sm btn-danger" disabled><i class="bi bi-trash"></i></button>';
+                $printBtn = $row->cashflow === 'in'
+                    ? '<a class="btn btn-sm btn-secondary" href="'.route('transaksi.project.print', ['id' => $row->id]).'" target="_blank" rel="noopener" title="Cetak nota"><i class="bi bi-printer"></i></a>'
+                    : '';
 
                 return '<div class="btn-group">
                     <button class="btn btn-sm btn-info view-btn" data-id="'.$row->id.'"><i class="bi bi-eye"></i></button>
                     <button class="btn btn-sm btn-warning edit-btn" data-id="'.$row->id.'"><i class="bi bi-pencil"></i></button>
+                    '.$printBtn.'
                     '.$deleteBtn.'
                 </div>';
             })
@@ -718,6 +722,48 @@ class ProjectController extends Controller
     }
 
     // Show detail nota
+    public function printReceipt($id)
+    {
+        $nota = Nota::with([
+            'project.companyUnit',
+            'rekening',
+            'customerToko',
+            'transactions.kodeTransaksi',
+        ])
+            ->where('idproject', session('active_project_id'))
+            ->where('cashflow', 'in')
+            ->findOrFail($id);
+
+        $details = $nota->transactions
+            ->reject(function ($transaction) {
+                return in_array(
+                    (string) ($transaction->kodeTransaksi->kodetransaksi ?? ''),
+                    ['3001', '5001'],
+                    true
+                );
+            })
+            ->values();
+
+        $company = $nota->project?->companyUnit;
+        $logoPath = null;
+        foreach ([$company?->logo, $nota->project?->logo] as $logo) {
+            if ($logo && Storage::disk('public')->exists($logo)) {
+                $logoPath = Storage::disk('public')->path($logo);
+                break;
+            }
+        }
+
+        $pdf = \PDF::loadView('transaksi.project.nota_penerimaan_pdf', [
+            'nota' => $nota,
+            'details' => $details,
+            'company' => $company,
+            'logoPath' => $logoPath,
+        ])->setPaper('a4', 'portrait');
+
+        $safeNotaNo = preg_replace('/[^A-Za-z0-9._-]/', '-', (string) $nota->nota_no);
+        return $pdf->stream('nota-penerimaan-' . ($safeNotaNo ?: $nota->id) . '.pdf');
+    }
+
     public function show($id)
     {
         try {

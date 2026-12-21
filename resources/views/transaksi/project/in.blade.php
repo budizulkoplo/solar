@@ -362,6 +362,12 @@
                         </div>
 
                         <div class="modal-footer">
+                            <button type="button" class="btn btn-outline-primary" id="btnShareNota" disabled>
+                                <i class="bi bi-share"></i> Bagikan Nota
+                            </button>
+                            <button type="button" class="btn btn-primary" id="btnCetakNota" disabled>
+                                <i class="bi bi-printer"></i> Cetak Nota
+                            </button>
                             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Tutup</button>
                         </div>
                     </div>
@@ -622,6 +628,8 @@
                 order: [[3, 'desc']],
                 pageLength: 50
             });
+            let currentNotaForSharing = null;
+            const printNotaUrlTemplate = @json(route('transaksi.project.print', ['id' => '__ID__']));
 
             // ============= FUNGSI DASAR =============
             function generateNotaNo() {
@@ -684,16 +692,18 @@
 
             let autoNumericInstances = [];
 
-            // ============= INIT AUTO NUMERIC =============
-            function initAutoNumeric() {
-                // Destroy existing instances
+            function destroyAutoNumericInstances() {
                 autoNumericInstances.forEach(instance => {
                     if (instance && typeof instance.destroy === 'function') {
                         try { instance.destroy(); } catch(e) {}
                     }
                 });
                 autoNumericInstances = [];
+                $('#frmNota .auto-numeric-initialized').removeClass('auto-numeric-initialized auto-numeric-input');
+            }
 
+            // ============= INIT AUTO NUMERIC =============
+            function initAutoNumeric() {
                 // Nominal fields
                 $('.nominal').each(function() {
                     if ($(this).length) {
@@ -820,7 +830,7 @@
                     </td>
                     <td><input type="text" class="form-control form-control-sm" name="transactions[${index}][description]" value="${transaction.description || ''}" required></td>
                     <td><input type="number" class="form-control form-control-sm text-end jml" name="transactions[${index}][jml]" value="${formatQtyInput(transaction.jml || 1)}" min="0.01" step="0.01"></td>
-                    <td><input type="text" class="form-control form-control-sm text-end nominal" name="transactions[${index}][nominal]" value="${formatNumber(transaction.nominal || 0)}"></td>
+                    <td><input type="text" class="form-control form-control-sm text-end nominal" name="transactions[${index}][nominal]" value="${Number(transaction.nominal) || 0}"></td>
                     <td><input type="text" class="form-control form-control-sm text-end total" name="transactions[${index}][total]" value="${formatNumber(transaction.total || 0)}" readonly></td>
                     <td><button type="button" class="btn btn-sm btn-danger removeRow">x</button></td>
                 </tr>`;
@@ -944,6 +954,52 @@
                 return `${customer.nama_lengkap || '-'}${customer.no_hp ? ' | ' + customer.no_hp : ''}`;
             }
 
+            $('#btnCetakNota').on('click', function() {
+                if (!currentNotaForSharing) return;
+
+                const url = printNotaUrlTemplate.replace('__ID__', encodeURIComponent(currentNotaForSharing.id));
+                window.open(url, '_blank', 'noopener');
+            });
+
+            $('#btnShareNota').on('click', async function() {
+                if (!currentNotaForSharing) return;
+
+                const button = this;
+                const nota = currentNotaForSharing;
+                const pdfUrl = printNotaUrlTemplate.replace('__ID__', encodeURIComponent(nota.id));
+                const safeNotaNo = String(nota.nota_no || nota.id).replace(/[^A-Za-z0-9._-]/g, '-');
+                const fileName = `nota-${safeNotaNo}.pdf`;
+                const shareText = `Nota penerimaan ${nota.nota_no || ''}`.trim();
+
+                button.disabled = true;
+                try {
+                    const response = await fetch(pdfUrl, { credentials: 'same-origin' });
+                    if (!response.ok) {
+                        throw new Error('PDF nota tidak dapat diunduh.');
+                    }
+
+                    const file = new File([await response.blob()], fileName, { type: 'application/pdf' });
+                    if (navigator.canShare && navigator.canShare({ files: [file] }) && navigator.share) {
+                        await navigator.share({ files: [file], title: shareText, text: shareText });
+                        return;
+                    }
+
+                    const downloadUrl = URL.createObjectURL(file);
+                    const downloadLink = document.createElement('a');
+                    downloadLink.href = downloadUrl;
+                    downloadLink.download = fileName;
+                    downloadLink.click();
+                    URL.revokeObjectURL(downloadUrl);
+                    window.alert('PDF nota sudah diunduh. Silakan bagikan file tersebut melalui aplikasi yang diinginkan.');
+                } catch (error) {
+                    if (error.name !== 'AbortError') {
+                        window.alert(error.message || 'Gagal membagikan nota.');
+                    }
+                } finally {
+                    button.disabled = false;
+                }
+            });
+
             function setSelectedCustomer(customer) {
                 if (!isConstructionProject || !customer) {
                     return;
@@ -959,6 +1015,7 @@
 
             // ============= RESET FORM =============
             function resetForm() {
+                destroyAutoNumericInstances();
                 $('#frmNota')[0].reset();
                 $('#idNota').val('');
                 $('#oldRekening').val('');
@@ -1051,6 +1108,8 @@
             // ============= VIEW NOTA =============
             $(document).on('click', '.view-btn', function() {
                 let notaId = $(this).data('id');
+                currentNotaForSharing = null;
+                $('#btnCetakNota, #btnShareNota').prop('disabled', true);
                 
                 $.ajax({
                     url: "/transaksi/project/" + notaId,
@@ -1069,6 +1128,8 @@
                         Swal.close();
                         if (res.success) {
                             let nota = res.data;
+                            currentNotaForSharing = nota;
+                            $('#btnCetakNota, #btnShareNota').prop('disabled', false);
                             
                             $('#viewNotaNo').text(nota.nota_no || '-');
                             $('#viewTanggal').text(nota.tanggal ? new Date(nota.tanggal).toLocaleDateString('id-ID') : '-');

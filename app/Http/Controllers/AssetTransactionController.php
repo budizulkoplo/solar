@@ -12,6 +12,7 @@ use App\Models\NotaTransaction;
 use App\Models\KodeTransaksi;
 use App\Models\Project;
 use App\Models\Rekening;
+use App\Models\Vendor;
 use App\Models\Cashflow;
 use App\Models\NotaPayment;
 use Illuminate\Http\Request;
@@ -25,7 +26,11 @@ class AssetTransactionController extends Controller
     // Halaman transaksi aset
     public function index()
     {
-        return view('transaksi.asset.index');
+        $projectId = session('active_project_id');
+        $vendors = Vendor::orderBy('namavendor')->get();
+        $rekenings = Rekening::forProject($projectId)->get();
+
+        return view('transaksi.asset.index', compact('vendors', 'rekenings'));
     }
 
     // Datatable untuk transaksi aset
@@ -59,6 +64,7 @@ class AssetTransactionController extends Controller
                 
                 // Cek apakah sudah ada aset yang digenerate
                 $hasAsset = Asset::where('idnota', $row->id)->exists();
+                $btnEditTransaksi = '<button class="btn btn-sm btn-warning edit-btn" data-id="'.$row->id.'" title="Edit transaksi master"><i class="bi bi-pencil"></i></button>';
                 
                 if ($hasAsset) {
                     $btnViewAsset = '<button class="btn btn-sm btn-info view-asset-btn" data-id="'.$row->id.'" data-asset="true">
@@ -76,6 +82,7 @@ class AssetTransactionController extends Controller
 
                 return '<div class="btn-group">
                     <button class="btn btn-sm btn-info view-btn" data-id="'.$row->id.'"><i class="bi bi-eye"></i></button>
+                    '.$btnEditTransaksi.'
                     '.$btnGenerateAsset.'
                     '.$btnViewAsset.'
                     '.$deleteBtn.'
@@ -142,6 +149,27 @@ class AssetTransactionController extends Controller
     {
         DB::beginTransaction();
         try {
+            $transactions = $request->input('transactions', []);
+            foreach ($transactions as $index => $transaction) {
+                if (is_array($transaction) && isset($transaction['nominal'])) {
+                    $transactions[$index]['nominal'] = $this->normalizeRupiahAmount($transaction['nominal']);
+                }
+            }
+
+            $assets = $request->input('assets', []);
+            foreach ($assets as $index => $asset) {
+                if (is_array($asset) && isset($asset['nilai_residu'])) {
+                    $assets[$index]['nilai_residu'] = $this->normalizeRupiahAmount($asset['nilai_residu']);
+                }
+            }
+
+            $request->merge([
+                'transactions' => $transactions,
+                'assets' => $assets,
+                'ppn' => $this->normalizeRupiahAmount($request->input('ppn', 0)),
+                'diskon' => $this->normalizeRupiahAmount($request->input('diskon', 0)),
+            ]);
+
             $request->validate([
                 'nota_no' => 'required|string|max:50',
                 'namatransaksi' => 'required|string|max:255',
@@ -157,7 +185,6 @@ class AssetTransactionController extends Controller
                 'bukti_nota' => 'required|file|mimes:jpg,jpeg,png,pdf|max:5000',
                 'ppn' => 'nullable|numeric|min:0',
                 'diskon' => 'nullable|numeric|min:0',
-                'subtotal' => 'required|numeric|min:0',
                 // Data aset
                 'assets' => 'required|array|min:1',
                 'assets.*.nama_aset' => 'required|string|max:255',
@@ -195,7 +222,9 @@ class AssetTransactionController extends Controller
             }
 
             // Hitung total
-            $subtotal = $request->subtotal ?? 0;
+            $subtotal = collect($request->transactions)->sum(function ($transaction) {
+                return $transaction['nominal'] * $transaction['jml'];
+            });
             $ppn = $request->ppn ?? 0;
             $diskon = $request->diskon ?? 0;
             $total = $subtotal + $ppn - $diskon;
@@ -1323,11 +1352,14 @@ class AssetTransactionController extends Controller
     {
         try {
             $nota = Nota::with(['transactions.kodeTransaksi', 'vendor', 'project'])
+                ->where('idproject', session('active_project_id'))
+                ->where('cashflow', 'out')
                 ->findOrFail($id);
             
             return response()->json([
                 'success' => true,
-                'nota' => $nota
+                'nota' => $nota,
+                'has_asset' => Asset::where('idnota', $nota->id)->exists(),
             ]);
         } catch (\Exception $e) {
             return response()->json([
@@ -1344,26 +1376,46 @@ class AssetTransactionController extends Controller
     {
         DB::beginTransaction();
         try {
+            $nota = Nota::where('idproject', session('active_project_id'))
+                ->where('cashflow', 'out')
+                ->findOrFail($id);
+
+            // Cek apakah sudah ada aset yang digenerate
+            $hasAsset = Asset::where('idnota', $id)->exists();
+            if ($hasAsset) {
+                $request->validate([
+                    'namatransaksi' => 'required|string|max:255',
+                    'vendor_id' => 'nullable|exists:vendors,id',
+                ]);
+
+                $nota->update([
+                    'namatransaksi' => $request->namatransaksi,
+                    'vendor_id' => $request->vendor_id,
+                ]);
+
+                DB::commit();
+
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Data master transaksi berhasil diupdate. Data pembayaran dan aset tidak diubah.'
+                ]);
+            }
+
+            $request->merge([
+                'ppn' => $this->normalizeRupiahAmount($request->input('ppn', 0)),
+                'diskon' => $this->normalizeRupiahAmount($request->input('diskon', 0)),
+            ]);
+
             $request->validate([
                 'namatransaksi' => 'required|string|max:255',
                 'tanggal' => 'required|date',
                 'idrek' => 'required|exists:rekening,idrek',
-                
+                'vendor_id' => 'nullable|exists:vendors,id',
                 'paymen_method' => 'required|in:cash,tempo',
+                'tgl_tempo' => 'nullable|date',
                 'ppn' => 'nullable|numeric|min:0',
                 'diskon' => 'nullable|numeric|min:0',
             ]);
-
-            $nota = Nota::findOrFail($id);
-            
-            // Cek apakah sudah ada aset yang digenerate
-            $hasAsset = Asset::where('idnota', $id)->exists();
-            if ($hasAsset) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Tidak dapat mengubah transaksi yang sudah memiliki aset'
-                ], 400);
-            }
 
             // Update nota
             $nota->update([
@@ -1485,5 +1537,14 @@ class AssetTransactionController extends Controller
                 'message' => 'Gagal generate nomor nota: ' . $e->getMessage()
             ], 500);
         }
+    }
+
+    private function normalizeRupiahAmount($value)
+    {
+        $value = trim((string) $value);
+        $negative = str_starts_with($value, '-');
+        $digits = preg_replace('/\D+/', '', $value);
+
+        return ($negative ? '-' : '') . ($digits !== '' ? $digits : '0');
     }
 }

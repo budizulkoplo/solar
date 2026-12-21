@@ -164,7 +164,8 @@ class PindahBukuController extends Controller
             }
 
             // Generate kode transaksi
-            $kodeTransaksi = 'PBK-' . $companyId . '-' . date('Ymd') . '-' . rand(1000, 9999);
+            $tanggalKode = \Carbon\Carbon::parse($request->tanggal)->format('Ymd');
+            $kodeTransaksi = 'PBK-' . $companyId . '-' . $tanggalKode . '-' . rand(1000, 9999);
 
             // ==========================
             // SIMPAN TRANSAKSI PBK

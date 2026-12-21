@@ -100,6 +100,9 @@
                     @method('PUT')
                     <input type="hidden" name="id" id="editId">
                     <div class="modal-body">
+                        <div class="alert alert-info py-2" id="editAssetWarning" style="display:none;">
+                            Nota ini sudah terhubung ke aset. Nama transaksi dan vendor dapat diedit; tanggal serta nilai/pembayaran dikunci agar data aset dan saldo tetap konsisten.
+                        </div>
                         <div class="row g-3">
                             <div class="col-md-6">
                                 <label class="form-label">No Nota *</label>
@@ -115,7 +118,7 @@
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label">Vendor *</label>
-                                <select class="form-select" name="vendor_id" id="editVendor" required>
+                                <select class="form-select" name="vendor_id" id="editVendor">
                                     <option value="">Pilih Vendor</option>
                                     @foreach($vendors ?? [] as $vendor)
                                         <option value="{{ $vendor->id }}">{{ $vendor->namavendor }}</option>
@@ -159,6 +162,9 @@
                                 <!-- Akan diisi JavaScript -->
                             </tbody>
                         </table>
+                        <div class="alert alert-warning py-2" id="editAmountMismatch" style="display: none;">
+                            Nilai transaksi tidak konsisten: rincian Rp <span id="editDetailSubtotal"></span>, subtotal nota Rp <span id="editNotaSubtotal"></span>, total nota Rp <span id="editNotaTotal"></span>. Nilai lama tidak diubah otomatis.
+                        </div>
 
                         <div class="row mt-3">
                             <div class="col-md-4 offset-md-8">
@@ -166,25 +172,25 @@
                                     <tr>
                                         <th>Subtotal</th>
                                         <td class="text-end">
-                                            <input type="number" class="form-control form-control-sm text-end" name="subtotal" id="editSubtotal" readonly>
+                                            <input type="text" class="form-control form-control-sm text-end" name="subtotal" id="editSubtotal" readonly>
                                         </td>
                                     </tr>
                                     <tr>
                                         <th>PPN</th>
                                         <td class="text-end">
-                                            <input type="number" class="form-control form-control-sm text-end" name="ppn" id="editPpn" value="0">
+                                            <input type="text" inputmode="numeric" class="form-control form-control-sm text-end" name="ppn" id="editPpn" value="0">
                                         </td>
                                     </tr>
                                     <tr>
                                         <th>Diskon</th>
                                         <td class="text-end">
-                                            <input type="number" class="form-control form-control-sm text-end" name="diskon" id="editDiskon" value="0">
+                                            <input type="text" inputmode="numeric" class="form-control form-control-sm text-end" name="diskon" id="editDiskon" value="0">
                                         </td>
                                     </tr>
                                     <tr>
                                         <th>Total</th>
                                         <td class="text-end">
-                                            <input type="number" class="form-control form-control-sm text-end fw-bold" name="total" id="editTotal" readonly>
+                                            <input type="text" class="form-control form-control-sm text-end fw-bold" name="total" id="editTotal" readonly>
                                         </td>
                                     </tr>
                                 </table>
@@ -206,6 +212,10 @@
             // Format number
             function formatNumber(num) {
                 return new Intl.NumberFormat('id-ID').format(num);
+            }
+
+            function parseCurrency(value) {
+                return parseInt(String(value || '').replace(/\D/g, ''), 10) || 0;
             }
             
             // Parse number
@@ -236,7 +246,8 @@
                     { data: 'status', name: 'status', className: 'text-center' },
                     { data: 'namauser', name: 'namauser', className: 'text-center' },
                     { data: 'action', orderable: false, searchable: false, className: 'text-center' }
-                ]
+                ],
+                pageLength: 25,
             });
 
             // Tambah transaksi asset baru
@@ -349,13 +360,17 @@
                 $.get(`/transaksi/asset/${notaId}/edit-transaksi`, function(res) {
                     if (res.success) {
                         let nota = res.nota;
+                        const hasAsset = Boolean(res.has_asset);
                         $('#editId').val(nota.id);
                         $('#editNotaNo').val(nota.nota_no);
                         $('#editNamaTransaksi').val(nota.namatransaksi);
-                        $('#editTanggal').val(nota.tanggal.split(' ')[0]);
+                        $('#editTanggal').val(nota.tanggal.substring(0, 10));
                         $('#editVendor').val(nota.vendor_id);
                         $('#editRekening').val(nota.idrek);
                         $('#editPaymentMethod').val(nota.paymen_method);
+                        $('#editAssetWarning').toggle(hasAsset);
+                        $('#editTanggal, #editRekening, #editPaymentMethod, #editTglTempo, #editPpn, #editDiskon')
+                            .prop('disabled', hasAsset);
                         
                         if (nota.paymen_method === 'tempo') {
                             $('#editTempoField').show();
@@ -369,12 +384,14 @@
                         let subtotal = 0;
                         
                         nota.transactions.forEach(function(trans) {
-                            if (trans.kode_transaksi && !trans.kode_transaksi.startsWith('3') && !trans.kode_transaksi.startsWith('5')) {
+                            let kodeData = trans.kode_transaksi;
+                            let kode = typeof kodeData === 'string' ? kodeData : (kodeData?.kodetransaksi || '');
+                            if (kode && !kode.startsWith('3') && !kode.startsWith('5')) {
                                 let total = trans.nominal * trans.jml;
                                 subtotal += total;
                                 transactionsHtml += `
                                     <tr>
-                                        <td>${trans.kode_transaksi} - ${trans.kode_transaksi?.nama || ''}</td>
+                                        <td>${kode} - ${typeof kodeData === 'object' ? (kodeData.transaksi || '') : ''}</td>
                                         <td>${trans.description}</td>
                                         <td class="text-end">Rp ${formatNumber(trans.nominal)}</td>
                                         <td class="text-center">${trans.jml}</td>
@@ -385,10 +402,19 @@
                         });
                         
                         $('#editTransactionsBody').html(transactionsHtml);
-                        $('#editSubtotal').val(subtotal);
+                        const notaSubtotal = Number(nota.subtotal) || 0;
+                        const notaTotal = Number(nota.total) || 0;
+                        const expectedTotal = notaSubtotal + (Number(nota.ppn) || 0) - (Number(nota.diskon) || 0);
+                        const hasAmountMismatch = Math.round(subtotal) !== Math.round(notaSubtotal)
+                            || Math.round(expectedTotal) !== Math.round(notaTotal);
+                        $('#editAmountMismatch').toggle(hasAmountMismatch);
+                        $('#editDetailSubtotal').text(formatNumber(subtotal));
+                        $('#editNotaSubtotal').text(formatNumber(notaSubtotal));
+                        $('#editNotaTotal').text(formatNumber(notaTotal));
+                        $('#editSubtotal').val(formatNumber(subtotal));
                         $('#editPpn').val(nota.ppn || 0);
                         $('#editDiskon').val(nota.diskon || 0);
-                        $('#editTotal').val(nota.total);
+                        $('#editTotal').val(formatNumber(nota.total));
                         
                         $('#modalEditTransaksi').modal('show');
                     }
@@ -407,11 +433,11 @@
 
             // Calculate total on edit
             function calculateEditTotal() {
-                let subtotal = parseFloat($('#editSubtotal').val()) || 0;
-                let ppn = parseFloat($('#editPpn').val()) || 0;
-                let diskon = parseFloat($('#editDiskon').val()) || 0;
+                let subtotal = parseCurrency($('#editSubtotal').val());
+                let ppn = parseCurrency($('#editPpn').val());
+                let diskon = parseCurrency($('#editDiskon').val());
                 let total = subtotal + ppn - diskon;
-                $('#editTotal').val(total);
+                $('#editTotal').val(formatNumber(total));
             }
 
             $('#editPpn, #editDiskon').on('input', calculateEditTotal);
