@@ -45,6 +45,7 @@
                                 <tr>
                                     <th>Tgl Aktif</th>
                                     <th>Gaji Pokok</th>
+                                    <th>Pek. Tambahan</th>
                                     <th>Masa Kerja</th>
                                     <th>Komunikasi</th>
                                     <th>Transport</th>
@@ -52,6 +53,8 @@
                                     <th>Tunj. Asuransi</th>
                                     <th>Jabatan</th>
                                     <th>Asuransi</th>
+                                    <th>Zakat</th>
+                                    <th>Nomor SPK</th>
                                     <th>Verif</th>
                                     <th>Aksi</th>
                                 </tr>
@@ -75,6 +78,10 @@
                             <div class="col-md-3 col-6">
                                 <label class="form-label mb-1">Gaji Pokok</label>
                                 <input type="number" name="gajipokok" class="form-control form-control-sm" min="0">
+                            </div>
+                            <div class="col-md-3 col-6">
+                                <label class="form-label mb-1">Pek. Tambahan</label>
+                                <input type="number" name="pek_tambahan" class="form-control form-control-sm" min="0" step="0.01">
                             </div>
                             <div class="col-md-3 col-6">
                                 <label class="form-label mb-1">Masa Kerja</label>
@@ -103,6 +110,14 @@
                             <div class="col-md-3 col-6">
                                 <label class="form-label mb-1">Asuransi</label>
                                 <input type="number" name="asuransi" class="form-control form-control-sm" min="0">
+                            </div>
+                            <div class="col-md-3 col-6">
+                                <label class="form-label mb-1">Zakat</label>
+                                <input type="number" name="zakat" class="form-control form-control-sm" min="0" step="0.01">
+                            </div>
+                            <div class="col-md-3 col-6">
+                                <label class="form-label mb-1">Nomor SPK</label>
+                                <input type="text" name="nomor_spk" class="form-control form-control-sm" maxlength="100">
                             </div>
                             <div class="col-md-3 col-6">
                                 <label class="form-label mb-1">Verifikasi</label>
@@ -138,6 +153,18 @@
                 ]
             });
 
+            function escapeHtml(value) {
+                return String(value ?? '').replace(/[&<>"']/g, function(character) {
+                    return {
+                        '&': '&amp;',
+                        '<': '&lt;',
+                        '>': '&gt;',
+                        '"': '&quot;',
+                        "'": '&#039;'
+                    }[character];
+                });
+            }
+
             // 🔹 Tombol Master Gaji
             $('#tbgaji').on('click', '.btn-gaji', function() {
                 let nik = $(this).data('nik');
@@ -156,6 +183,7 @@
                         <tr>
                             <td>${r.tgl_aktif}</td>
                             <td>${r.gajipokok ?? 0}</td>
+                            <td>${r.pek_tambahan ?? 0}</td>
                             <td>${r.masakerja ?? 0}</td>
                             <td>${r.komunikasi ?? 0}</td>
                             <td>${r.transportasi ?? 0}</td>
@@ -163,9 +191,11 @@
                             <td>${r.tunj_asuransi ?? 0}</td>
                             <td>${r.jabatan ?? 0}</td>
                             <td>${r.asuransi ?? 0}</td>
+                            <td>${r.zakat ?? 0}</td>
+                            <td>${escapeHtml(r.nomor_spk || '-')}</td>
                             <td>${r.verifikasi == 1 ? '✅' : '❌'}</td>
                             <td>
-                                <button class="btn btn-sm btn-warning btn-edit me-1" data-id='${JSON.stringify(r)}'>
+                                <button class="btn btn-sm btn-warning btn-edit me-1" data-id='${escapeHtml(JSON.stringify(r))}'>
                                     <i class="bi bi-pencil-square"></i>
                                 </button>
                                 <button class="btn btn-sm btn-danger btn-del" data-id="${r.idgaji}">

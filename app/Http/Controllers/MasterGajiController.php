@@ -20,7 +20,7 @@ class MasterGajiController extends Controller
     public function getPegawai(Request $request)
     {
         $data = User::select('id','nip','nik','name','status')
-            ->with(['mastergaji' => function($q){ $q->latest('tgl_aktif'); }]);
+            ->with(['mastergaji' => function($q){ $q->orderByDesc('tgl_aktif')->orderByDesc('idgaji'); }]);
 
         return DataTables::of($data)
             ->addIndexColumn()
@@ -44,7 +44,9 @@ class MasterGajiController extends Controller
     public function riwayat($nik)
     {
         $data = MasterGaji::where('nik',$nik)
-            ->orderBy('tgl_aktif','desc')->get();
+            ->orderByDesc('tgl_aktif')
+            ->orderByDesc('idgaji')
+            ->get();
 
         return response()->json($data);
     }
@@ -56,6 +58,7 @@ class MasterGajiController extends Controller
             'nik' => 'required|exists:users,nik',
             'tgl_aktif' => 'required|date',
             'gajipokok' => 'nullable|numeric',
+            'pek_tambahan' => 'nullable|numeric',
             'masakerja' => 'nullable|numeric',
             'komunikasi' => 'nullable|numeric',
             'transportasi' => 'nullable|numeric',
@@ -63,6 +66,8 @@ class MasterGajiController extends Controller
             'tunj_asuransi' => 'nullable|numeric',
             'jabatan' => 'nullable|numeric',
             'asuransi' => 'nullable|numeric',
+            'zakat' => 'nullable|numeric',
+            'nomor_spk' => 'nullable|string|max:100',
             'verifikasi' => 'in:0,1'
         ]);
 
@@ -84,6 +89,7 @@ class MasterGajiController extends Controller
         $validated = $request->validate([
             'tgl_aktif'     => 'required|date',
             'gajipokok'     => 'nullable|numeric',
+            'pek_tambahan'  => 'nullable|numeric',
             'masakerja'     => 'nullable|numeric',
             'komunikasi'    => 'nullable|numeric',
             'transportasi'  => 'nullable|numeric',
@@ -91,6 +97,8 @@ class MasterGajiController extends Controller
             'tunj_asuransi' => 'nullable|numeric',
             'jabatan'       => 'nullable|numeric',
             'asuransi'      => 'nullable|numeric',
+            'zakat'         => 'nullable|numeric',
+            'nomor_spk'     => 'nullable|string|max:100',
             'verifikasi'    => 'required|in:0,1',
         ]);
 

@@ -168,6 +168,7 @@ Laporan:
 - `LaporanController`
 - Views: `resources/views/laporan/*`, `resources/views/transaksi/laporan/*`, `resources/views/hris/laporan/*`.
 - Laporan keuangan: `/laporan/neraca`, `/laporan/laba-rugi`, `/laporan/perubahan-ekuitas`, `/laporan/kategori`.
+- Neraca dan Laba Rugi memakai status draft/final per module, scope, dan periode. Perubahan Neraca baru tersimpan lewat Simpan Draft/Finalisasi; laporan final hanya dapat dibuka kembali role `keuangan`. Saldo Neraca final periode sebelumnya menjadi saldo awal baris yang dihitung per periode pada laporan berikutnya.
 - `/laporan/kategori` menjumlahkan `nota_transactions` berdasarkan kode transaksi di master `/kodetransaksi`, lalu memisahkan detail ke pemasukan (`cashflow = in`) dan pengeluaran (`cashflow = out`).
 
 ## Alur Keuangan Umum

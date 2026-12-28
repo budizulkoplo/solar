@@ -27,6 +27,7 @@ use App\Models\Unit;
 use App\Models\KodeTransaksi;
 use App\Models\TransaksiHdr;
 use App\Models\NeracaAdjustment;
+use App\Models\FinancialReportState;
 use Yajra\DataTables\Facades\DataTables;
 use App\Exports\VisitExport;
 use App\Exports\CashflowDetailExport;
@@ -160,7 +161,11 @@ class LaporanController extends Controller
             ]);
         }
 
-        // Hapus payroll lama periode yang sama
+        $existingCicilan = DB::table('payroll')
+            ->where('periode', $periode)
+            ->pluck('cicilan', 'nik');
+
+        // Regenerate the payroll snapshot while retaining its manually entered installment deduction.
         DB::table('payroll')->where('periode', $periode)->delete();
 
         $inserted = 0;
@@ -172,6 +177,7 @@ class LaporanController extends Controller
                 ->where('nik', $p->nik)
                 ->whereNull('deleted_at')
                 ->orderByDesc('tgl_aktif')
+                ->orderByDesc('idgaji')
                 ->first();
 
             if (!$gaji) {
@@ -186,19 +192,6 @@ class LaporanController extends Controller
             $lembur    = $rekap->lembur ?? '00:00:00';
             $terlambat = $rekap->terlambat ?? '00:00:00';
             $cuti      = $rekap->cuti ?? 0;
-
-            // Hitung total pendapatan
-            $totalPendapatan = ($gaji->gajipokok ?? 0)
-                            + ($gaji->masakerja ?? 0)
-                            + ($gaji->komunikasi ?? 0)
-                            + ($gaji->transportasi ?? 0)
-                            + ($gaji->konsumsi ?? 0)
-                            + ($gaji->tunj_asuransi ?? 0)
-                            + ($gaji->jabatan ?? 0)
-                            + ($gaji->pek_tambahan ?? 0);
-
-            // Hitung zakat 2.5%
-            $zakat = round($totalPendapatan * 0.025, 2);
 
             // Siapkan data insert payroll
             $data = [
@@ -217,9 +210,9 @@ class LaporanController extends Controller
                 'konsumsi'      => round($gaji->konsumsi ?? 0, 2),
                 'tunj_asuransi' => round($gaji->tunj_asuransi ?? 0, 2),
                 'jabatan'       => round($gaji->jabatan ?? 0, 2),
-                'cicilan'       => 0,
+                'cicilan'       => round((float) $existingCicilan->get($p->nik, 0), 2),
                 'asuransi'      => round($gaji->asuransi ?? 0, 2),
-                'zakat'         => $zakat,
+                'zakat'         => round($gaji->zakat ?? 0, 2),
                 'created_at'    => now(),
                 'updated_at'    => now(),
             ];
@@ -1913,8 +1906,9 @@ class LaporanController extends Controller
         $startDate = now()->startOfMonth()->format('Y-m-d');
         $endDate = now()->endOfMonth()->format('Y-m-d');
         $module = session('active_project_module');
+        $canReopenReports = auth()->user()->hasRole('keuangan');
 
-        return view('transaksi.laporan.neraca', compact('startDate', 'endDate', 'module'));
+        return view('transaksi.laporan.neraca', compact('startDate', 'endDate', 'module', 'canReopenReports'));
     }
 
     /**
@@ -1934,6 +1928,17 @@ class LaporanController extends Controller
         }
 
         try {
+            $scopeId = $this->getNeracaScopeId($module);
+            if (!$request->boolean('_recalculate')) {
+                $savedState = $this->findFinancialReportState('neraca', $module, $scopeId, $startDate, $endDate);
+                if ($savedState) {
+                    return response()->json(array_merge($savedState->payload, [
+                        'workflow' => $this->financialReportWorkflow($savedState),
+                        'row_values' => $savedState->row_values ?? [],
+                    ]));
+                }
+            }
+
             if ($module == 'project') {
                 $saldoData = $this->getNeracaSaldoProject($startDate, $endDate);
             } elseif ($module == 'company') {
@@ -1975,7 +1980,10 @@ class LaporanController extends Controller
                     'end' => $endDate,
                     'module' => $module
                 ],
-                'adjustments' => $this->getNeracaAdjustments($module, $startDate, $endDate)
+                'adjustments' => $this->getNeracaAdjustments($module, $startDate, $endDate),
+                'workflow' => ['status' => null, 'can_reopen' => false],
+                'row_values' => [],
+                'opening_balances' => $this->getPreviousFinalNeracaValues($module, $scopeId, $startDate),
             ]);
         } catch (\Exception $e) {
             \Log::error('Error generating neraca:', [
@@ -1990,56 +1998,221 @@ class LaporanController extends Controller
         }
     }
 
-    public function saveNeracaAdjustment(Request $request)
+    public function saveFinancialReportDraft(Request $request)
+    {
+        return $this->storeFinancialReportState($request, 'draft');
+    }
+
+    public function finalizeFinancialReport(Request $request)
+    {
+        return $this->storeFinancialReportState($request, 'final');
+    }
+
+    private function storeFinancialReportState(Request $request, string $status)
     {
         $data = $request->validate([
+            'report_type' => 'required|in:neraca,laba_rugi',
             'module' => 'required|in:project,company',
             'start_date' => 'required|date',
             'end_date' => 'required|date|after_or_equal:start_date',
-            'side' => 'required|in:aktiva,pasiva',
-            'row_key' => 'required|string|max:191',
-            'label' => 'required|string|max:255',
-            'value' => 'required|numeric',
-            'note' => 'nullable|string',
+            'adjustments' => 'nullable|array',
         ]);
 
         try {
             $scopeId = $this->getNeracaScopeId($data['module']);
+            $adjustments = $this->validateReportAdjustments($data['report_type'], $data['adjustments'] ?? []);
+            $existingState = $this->findFinancialReportState(
+                $data['report_type'],
+                $data['module'],
+                $scopeId,
+                $data['start_date'],
+                $data['end_date']
+            );
+            abort_if($existingState && $existingState->status === 'final', 409, 'Laporan sudah final. Minta role keuangan untuk membuka kembali.');
 
-            $adjustment = NeracaAdjustment::updateOrCreate(
-                [
-                    'module' => $data['module'],
-                    'scope_id' => $scopeId,
+            if ($data['report_type'] === 'neraca') {
+                $freshResponse = $this->neracaData(new Request([
                     'start_date' => $data['start_date'],
                     'end_date' => $data['end_date'],
-                    'side' => $data['side'],
-                    'row_key' => $data['row_key'],
-                ],
-                [
-                    'label' => $data['label'],
-                    'value' => $data['value'],
-                    'note' => $data['note'] ?? null,
-                    'created_by' => auth()->id(),
-                    'updated_by' => auth()->id(),
-                ]
-            );
+                    'module' => $data['module'],
+                    '_recalculate' => true,
+                ]))->getData(true);
+                if (!($freshResponse['success'] ?? false)) {
+                    throw new \Exception($freshResponse['message'] ?? 'Gagal menghitung laporan Neraca.');
+                }
+
+                $payload = $freshResponse;
+                unset($payload['workflow'], $payload['row_values']);
+                $payload['adjustments'] = collect($adjustments)
+                    ->mapWithKeys(fn ($row) => [$row['side'] . ':' . $row['row_key'] => $row])
+                    ->all();
+
+                $neracaReport = $this->buildNeracaTemplateReport(
+                    $data['start_date'],
+                    $data['end_date'],
+                    $data['module'],
+                    false
+                );
+                $this->applySubmittedNeracaAdjustments($neracaReport, $adjustments);
+                $rowValues = $this->makeNeracaSnapshotValues($neracaReport);
+                $payload['summary']['total_aktiva_raw'] = $neracaReport['total_aktiva'];
+                $payload['summary']['total_pasiva_raw'] = $neracaReport['total_pasiva'];
+                $payload['summary']['total_aktiva'] = number_format($neracaReport['total_aktiva'], 0, ',', '.');
+                $payload['summary']['total_pasiva'] = number_format($neracaReport['total_pasiva'], 0, ',', '.');
+                $payload['summary']['balance'] = abs($neracaReport['total_aktiva'] - $neracaReport['total_pasiva']) < 0.5;
+                $payload['summary']['difference_raw'] = abs($neracaReport['total_aktiva'] - $neracaReport['total_pasiva']);
+                $payload['summary']['difference'] = number_format($payload['summary']['difference_raw'], 0, ',', '.');
+            } else {
+                $freshResponse = $this->labaRugiData(new Request([
+                    'start_date' => $data['start_date'],
+                    'end_date' => $data['end_date'],
+                    'module' => $data['module'],
+                    '_recalculate' => true,
+                ]))->getData(true);
+                if (!($freshResponse['success'] ?? false)) {
+                    throw new \Exception($freshResponse['message'] ?? 'Gagal menghitung laporan Laba Rugi.');
+                }
+
+                $payload = $freshResponse;
+                unset($payload['workflow'], $payload['row_values']);
+                $rowValues = [];
+            }
+
+            DB::transaction(function () use ($data, $scopeId, $status, $adjustments, $payload, $rowValues) {
+                $state = $this->findFinancialReportState(
+                    $data['report_type'],
+                    $data['module'],
+                    $scopeId,
+                    $data['start_date'],
+                    $data['end_date'],
+                    true
+                );
+
+                if ($state && $state->status === 'final') {
+                    abort(409, 'Laporan sudah final. Minta role keuangan untuk membuka kembali.');
+                }
+
+                $state = FinancialReportState::updateOrCreate(
+                    [
+                        'report_type' => $data['report_type'],
+                        'module' => $data['module'],
+                        'scope_id' => $scopeId,
+                        'start_date' => $data['start_date'],
+                        'end_date' => $data['end_date'],
+                    ],
+                    [
+                        'status' => $status,
+                        'payload' => $payload,
+                        'row_values' => $rowValues,
+                        'finalized_by' => $status === 'final' ? auth()->id() : null,
+                        'finalized_at' => $status === 'final' ? now() : null,
+                    ]
+                );
+
+                if ($data['report_type'] === 'neraca') {
+                    NeracaAdjustment::query()
+                        ->where('module', $data['module'])
+                        ->where('scope_id', $scopeId)
+                        ->whereDate('start_date', $data['start_date'])
+                        ->whereDate('end_date', $data['end_date'])
+                        ->delete();
+
+                    foreach ($adjustments as $adjustment) {
+                        NeracaAdjustment::create([
+                            'module' => $data['module'],
+                            'scope_id' => $scopeId,
+                            'start_date' => $data['start_date'],
+                            'end_date' => $data['end_date'],
+                            'side' => $adjustment['side'],
+                            'row_key' => $adjustment['row_key'],
+                            'label' => $adjustment['label'],
+                            'value' => $adjustment['value'],
+                            'created_by' => auth()->id(),
+                            'updated_by' => auth()->id(),
+                        ]);
+                    }
+                }
+            });
+
+            return response()->json(['success' => true, 'status' => $status]);
+        } catch (\Exception $e) {
+            if (
+                $e instanceof \Symfony\Component\HttpKernel\Exception\HttpException
+                || $e instanceof \Illuminate\Validation\ValidationException
+            ) {
+                throw $e;
+            }
 
             return response()->json([
-                'success' => true,
-                'message' => 'Nilai neraca berhasil disimpan',
-                'adjustment' => [
-                    'side' => $adjustment->side,
-                    'row_key' => $adjustment->row_key,
-                    'label' => $adjustment->label,
-                    'value' => (float) $adjustment->value,
-                ],
-            ]);
-        } catch (\Exception $e) {
-            return response()->json([
                 'success' => false,
-                'message' => 'Gagal menyimpan adjustment: ' . $e->getMessage(),
+                'message' => 'Gagal menyimpan laporan: ' . $e->getMessage(),
             ], 500);
         }
+    }
+
+    public function reopenFinancialReport(Request $request)
+    {
+        abort_unless(auth()->user()->hasRole('keuangan'), 403, 'Hanya role keuangan yang dapat membuka kembali laporan final.');
+
+        $data = $request->validate([
+            'report_type' => 'required|in:neraca,laba_rugi',
+            'module' => 'required|in:project,company',
+            'start_date' => 'required|date',
+            'end_date' => 'required|date|after_or_equal:start_date',
+        ]);
+        $scopeId = $this->getNeracaScopeId($data['module']);
+
+        $state = $this->findFinancialReportState(
+            $data['report_type'],
+            $data['module'],
+            $scopeId,
+            $data['start_date'],
+            $data['end_date']
+        );
+        abort_unless($state && $state->status === 'final', 409, 'Laporan final tidak ditemukan.');
+
+        $state->update([
+            'status' => 'draft',
+            'reopened_by' => auth()->id(),
+            'reopened_at' => now(),
+        ]);
+
+        return response()->json(['success' => true, 'status' => 'draft']);
+    }
+
+    public function resetFinancialReport(Request $request)
+    {
+        $data = $request->validate([
+            'report_type' => 'required|in:neraca,laba_rugi',
+            'module' => 'required|in:project,company',
+            'start_date' => 'required|date',
+            'end_date' => 'required|date|after_or_equal:start_date',
+        ]);
+        $scopeId = $this->getNeracaScopeId($data['module']);
+
+        DB::transaction(function () use ($data, $scopeId) {
+            $state = $this->findFinancialReportState(
+                $data['report_type'],
+                $data['module'],
+                $scopeId,
+                $data['start_date'],
+                $data['end_date'],
+                true
+            );
+            abort_if($state && $state->status === 'final', 409, 'Laporan final harus dibuka kembali sebelum direset.');
+            $state?->delete();
+
+            if ($data['report_type'] === 'neraca') {
+                NeracaAdjustment::query()
+                    ->where('module', $data['module'])
+                    ->where('scope_id', $scopeId)
+                    ->whereDate('start_date', $data['start_date'])
+                    ->whereDate('end_date', $data['end_date'])
+                    ->delete();
+            }
+        });
+
+        return response()->json(['success' => true]);
     }
 
     public function exportNeracaExcel(Request $request)
@@ -2111,7 +2284,12 @@ class LaporanController extends Controller
         return $pdf->stream('laporan-neraca-' . $module . '-' . $startDate . '-' . $endDate . '.pdf');
     }
 
-    private function buildNeracaTemplateReport(string $startDate, string $endDate, string $module): array
+    private function buildNeracaTemplateReport(
+        string $startDate,
+        string $endDate,
+        string $module,
+        bool $useSavedState = true
+    ): array
     {
         if ($module === 'project') {
             $saldoData = $this->getNeracaSaldoProject($startDate, $endDate);
@@ -2136,24 +2314,24 @@ class LaporanController extends Controller
 
         $aktivaRows = [
             ['no' => 'a.', 'label' => 'Aktiva Lancar', 'value' => null, 'is_header' => true],
-            ['no' => '1', 'label' => 'Kas dan Bank (saldo)', 'value' => $aktivaMap['kas dan bank (saldo)'] ?? 0],
-            ['no' => '2', 'label' => 'Piutang Usaha', 'value' => $aktivaMap['piutang usaha'] ?? 0],
+            ['no' => '1', 'label' => 'Kas dan Bank (saldo)', 'value' => $aktivaMap['kas dan bank (saldo)'] ?? 0, 'system_balance' => true],
+            ['no' => '2', 'label' => 'Piutang Usaha', 'value' => $aktivaMap['piutang usaha'] ?? 0, 'system_balance' => true],
             ['no' => '3', 'label' => 'Biaya Dibayar Dimuka', 'value' => $aktivaMap['biaya dibayar dimuka'] ?? 0],
-            ['no' => '4', 'label' => 'Uang Muka Pembelian', 'value' => $aktivaMap['uang muka pembelian'] ?? 0],
-            ['no' => '5', 'label' => 'Sewa Dibayar Dimuka', 'value' => $aktivaMap['sewa dibayar dimuka'] ?? 0],
+            ['no' => '4', 'label' => 'Uang Muka Pembelian', 'value' => $aktivaMap['uang muka pembelian'] ?? 0, 'system_balance' => true],
+            ['no' => '5', 'label' => 'Sewa Dibayar Dimuka', 'value' => $aktivaMap['sewa dibayar dimuka'] ?? 0, 'system_balance' => true],
             ['no' => '6', 'label' => 'Persediaan Real Estate (Tanah & Bangunan Siap Jual)', 'value' => $aktivaMap['persediaan real estate (tanah & bangunan siap jual)'] ?? 0],
             ['no' => '', 'label' => 'Bangunan', 'value' => $this->getNeracaGroupItemValue($aktivaGroups, 'Aktiva Lancar', 'Bangunan')],
             ['no' => '', 'label' => 'Bahan Baku', 'value' => $this->getNeracaGroupItemValue($aktivaGroups, 'Aktiva Lancar', 'Bahan Baku')],
             ['no' => '', 'label' => 'Tanah', 'value' => $this->getNeracaGroupItemValue($aktivaGroups, 'Aktiva Lancar', 'Tanah')],
             ['no' => '', 'label' => 'Sub Total Aktiva Lancar', 'value' => 0, 'is_subtotal' => true],
             ['no' => 'b.', 'label' => 'Aktiva Tetap', 'value' => null, 'is_header' => true],
-            ['no' => '1', 'label' => 'Tanah', 'value' => $this->getNeracaGroupItemValue($aktivaGroups, 'Aktiva Tetap', 'Tanah')],
-            ['no' => '2', 'label' => 'Bangunan', 'value' => $this->getNeracaGroupItemValue($aktivaGroups, 'Aktiva Tetap', 'Bangunan')],
-            ['no' => '3', 'label' => 'Inventaris Kantor', 'value' => $this->getNeracaGroupItemValue($aktivaGroups, 'Aktiva Tetap', 'Inventaris Kantor')],
-            ['no' => '4', 'label' => 'Kendaraan', 'value' => $this->getNeracaGroupItemValue($aktivaGroups, 'Aktiva Tetap', 'Kendaraan')],
-            ['no' => '5', 'label' => 'Peralatan Kantor', 'value' => $this->getNeracaGroupItemValue($aktivaGroups, 'Aktiva Tetap', 'Peralatan Kantor')],
-            ['no' => '6', 'label' => 'Peralatan Proyek', 'value' => $this->getNeracaGroupItemValue($aktivaGroups, 'Aktiva Tetap', 'Peralatan Proyek')],
-            ['no' => '7', 'label' => 'Akumulasi Penyusutan (-)', 'value' => $this->getNeracaGroupItemValue($aktivaGroups, 'Aktiva Tetap', 'Akumulasi Penyusutan (-)'), 'is_contra' => true],
+            ['no' => '1', 'label' => 'Tanah', 'value' => $this->getNeracaGroupItemValue($aktivaGroups, 'Aktiva Tetap', 'Tanah'), 'system_balance' => true],
+            ['no' => '2', 'label' => 'Bangunan', 'value' => $this->getNeracaGroupItemValue($aktivaGroups, 'Aktiva Tetap', 'Bangunan'), 'system_balance' => true],
+            ['no' => '3', 'label' => 'Inventaris Kantor', 'value' => $this->getNeracaGroupItemValue($aktivaGroups, 'Aktiva Tetap', 'Inventaris Kantor'), 'system_balance' => true],
+            ['no' => '4', 'label' => 'Kendaraan', 'value' => $this->getNeracaGroupItemValue($aktivaGroups, 'Aktiva Tetap', 'Kendaraan'), 'system_balance' => true],
+            ['no' => '5', 'label' => 'Peralatan Kantor', 'value' => $this->getNeracaGroupItemValue($aktivaGroups, 'Aktiva Tetap', 'Peralatan Kantor'), 'system_balance' => true],
+            ['no' => '6', 'label' => 'Peralatan Proyek', 'value' => $this->getNeracaGroupItemValue($aktivaGroups, 'Aktiva Tetap', 'Peralatan Proyek'), 'system_balance' => true],
+            ['no' => '7', 'label' => 'Akumulasi Penyusutan (-)', 'value' => $this->getNeracaGroupItemValue($aktivaGroups, 'Aktiva Tetap', 'Akumulasi Penyusutan (-)'), 'is_contra' => true, 'system_balance' => true],
             ['no' => '', 'label' => 'Sub Total Aktiva Tetap', 'value' => 0, 'is_subtotal' => true],
             ['no' => 'c.', 'label' => 'Aktiva Lancar Lainnya', 'value' => null, 'is_header' => true],
             ['no' => '1', 'label' => 'Piutang Pengurus', 'value' => 0],
@@ -2165,7 +2343,7 @@ class LaporanController extends Controller
 
         $pasivaRows = [
             ['no' => 'd.', 'label' => 'Hutang Jangka Pendek', 'value' => null, 'is_header' => true],
-            ['no' => '1', 'label' => 'Hutang Usaha', 'value' => $hutangUsahaValue],
+            ['no' => '1', 'label' => 'Hutang Usaha', 'value' => $hutangUsahaValue, 'system_balance' => $hutangUsahaKonstruksi > 0, 'system_value' => $hutangUsahaKonstruksi > 0],
             ['no' => '2', 'label' => 'Hutang Bank', 'value' => $pasivaMap['hutang bank'] ?? 0],
             ['no' => '3', 'label' => 'Hutang Pembiayaan', 'value' => 0],
             ['no' => '4', 'label' => 'Hutang Pajak', 'value' => $pasivaMap['hutang pajak'] ?? 0],
@@ -2176,7 +2354,7 @@ class LaporanController extends Controller
             ['no' => 'e.', 'label' => 'Hutang Jangka Panjang', 'value' => null, 'is_header' => true],
             ['no' => '1', 'label' => 'Hutang Usaha', 'value' => $pasivaMap['hutang usaha (jangka panjang)'] ?? 0],
             ['no' => '2', 'label' => 'Hutang Bank', 'value' => $pasivaMap['hutang bank (jangka panjang)'] ?? 0],
-            ['no' => '3', 'label' => 'Hutang Pembiayaan', 'value' => $hutangPembiayaan],
+            ['no' => '3', 'label' => 'Hutang Pembiayaan', 'value' => $hutangPembiayaan, 'system_balance' => true, 'system_value' => true],
             ['no' => '4', 'label' => 'Hutang Pajak', 'value' => $pasivaMap['hutang pajak (jangka panjang)'] ?? 0],
             ['no' => '5', 'label' => 'Hutang Aset', 'value' => $pasivaMap['hutang aset (jangka panjang)'] ?? 0],
             ['no' => '6', 'label' => 'Hutang Lain - lain', 'value' => $pasivaMap['hutang lain - lain (jangka panjang)'] ?? 0],
@@ -2190,13 +2368,123 @@ class LaporanController extends Controller
         $this->recalculateNeracaTemplateSubtotals($aktivaRows);
         $this->recalculateNeracaTemplateSubtotals($pasivaRows);
 
-        return [
+        $report = [
             'aktiva_rows' => $aktivaRows,
             'pasiva_rows' => $pasivaRows,
             'total_aktiva' => $this->sumNeracaLeafRows($aktivaRows),
             'total_pasiva' => $this->sumNeracaLeafRows($pasivaRows),
             'hutang_pembiayaan_jangka_panjang' => $hutangPembiayaan,
         ];
+
+        $scopeId = $this->getNeracaScopeId($module);
+        $state = $this->findFinancialReportState('neraca', $module, $scopeId, $startDate, $endDate);
+        if ($state && $useSavedState) {
+            $this->applyNeracaSnapshotValues($report, $state->row_values ?? [], false);
+        } else {
+            $this->applyNeracaSnapshotValues(
+                $report,
+                $this->getPreviousFinalNeracaValues($module, $scopeId, $startDate),
+                true
+            );
+        }
+
+        return $report;
+    }
+
+    private function applySubmittedNeracaAdjustments(array &$report, array $adjustments): void
+    {
+        $rowsBySide = [
+            'aktiva' => 'aktiva_rows',
+            'pasiva' => 'pasiva_rows',
+        ];
+
+        foreach ($adjustments as $adjustment) {
+            $side = $adjustment['side'];
+            $rowsKey = $rowsBySide[$side];
+            if (!preg_match('/^(aktiva|pasiva)-(\d+)-/', $adjustment['row_key'], $matches) || $matches[1] !== $side) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'adjustments' => 'Format baris penyesuaian Neraca tidak valid.',
+                ]);
+            }
+
+            $index = (int) $matches[2];
+            $row = $report[$rowsKey][$index] ?? null;
+
+            if (
+                !$row
+                || !empty($row['is_header'])
+                || !empty($row['is_subtotal'])
+                || !empty($row['system_value'])
+                || $this->makeNeracaRowKey($side, $index, (string) $row['label']) !== $adjustment['row_key']
+            ) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'adjustments' => 'Nilai penyesuaian mengacu pada baris Neraca yang tidak dapat diedit.',
+                ]);
+            }
+
+            $report[$rowsKey][$index]['value'] = abs((float) $adjustment['value']);
+        }
+
+        $this->recalculateNeracaTemplateSubtotals($report['aktiva_rows']);
+        $this->recalculateNeracaTemplateSubtotals($report['pasiva_rows']);
+        $report['total_aktiva'] = $this->sumNeracaLeafRows($report['aktiva_rows']);
+        $report['total_pasiva'] = $this->sumNeracaLeafRows($report['pasiva_rows']);
+    }
+
+    private function makeNeracaSnapshotValues(array $report): array
+    {
+        $values = [];
+        foreach (['aktiva' => 'aktiva_rows', 'pasiva' => 'pasiva_rows'] as $side => $rowsKey) {
+            foreach ($report[$rowsKey] as $index => $row) {
+                $values[] = [
+                    'side' => $side,
+                    'index' => $index,
+                    'label' => $row['label'],
+                    'value' => $row['value'],
+                ];
+            }
+        }
+
+        return $values;
+    }
+
+    private function makeNeracaRowKey(string $side, int $index, string $label): string
+    {
+        $normalized = str_replace('&nbsp;', ' ', $label);
+        $normalized = strtolower(trim(preg_replace('/\s+/', ' ', $normalized)));
+        $slug = trim(preg_replace('/[^a-z0-9]+/', '-', $normalized), '-');
+
+        return $side . '-' . $index . '-' . $slug;
+    }
+
+    private function applyNeracaSnapshotValues(array &$report, array $rowValues, bool $add): void
+    {
+        foreach (['aktiva' => 'aktiva_rows', 'pasiva' => 'pasiva_rows'] as $side => $rowsKey) {
+            foreach ($rowValues as $savedRow) {
+                if (($savedRow['side'] ?? null) !== $side || !is_numeric($savedRow['value'] ?? null)) {
+                    continue;
+                }
+
+                $index = (int) ($savedRow['index'] ?? -1);
+                if (!isset($report[$rowsKey][$index]) || !empty($report[$rowsKey][$index]['is_header'])) {
+                    continue;
+                }
+
+                if ($add && !empty($report[$rowsKey][$index]['system_balance'])) {
+                    continue;
+                }
+
+                $value = (float) $savedRow['value'];
+                $report[$rowsKey][$index]['value'] = $add
+                    ? (float) ($report[$rowsKey][$index]['value'] ?? 0) + $value
+                    : $value;
+            }
+
+            $this->recalculateNeracaTemplateSubtotals($report[$rowsKey]);
+        }
+
+        $report['total_aktiva'] = $this->sumNeracaLeafRows($report['aktiva_rows']);
+        $report['total_pasiva'] = $this->sumNeracaLeafRows($report['pasiva_rows']);
     }
 
     private function makeNeracaValueMap(array $groups): array
@@ -2309,6 +2597,95 @@ class LaporanController extends Controller
         return $scopeId;
     }
 
+    private function findFinancialReportState(
+        string $reportType,
+        string $module,
+        int $scopeId,
+        string $startDate,
+        string $endDate,
+        bool $lock = false
+    ): ?FinancialReportState {
+        $query = FinancialReportState::query()
+            ->where('report_type', $reportType)
+            ->where('module', $module)
+            ->where('scope_id', $scopeId)
+            ->whereDate('start_date', $startDate)
+            ->whereDate('end_date', $endDate);
+
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        return $query->first();
+    }
+
+    private function financialReportWorkflow(FinancialReportState $state): array
+    {
+        return [
+            'status' => $state->status,
+            'finalized_at' => $state->finalized_at?->toIso8601String(),
+            'can_reopen' => $state->status === 'final' && auth()->user()->hasRole('keuangan'),
+        ];
+    }
+
+    private function validateReportAdjustments(string $reportType, array $adjustments): array
+    {
+        if ($reportType !== 'neraca') {
+            return [];
+        }
+
+        $validated = [];
+        $seen = [];
+        foreach ($adjustments as $adjustment) {
+            if (
+                !is_array($adjustment)
+                || !in_array($adjustment['side'] ?? null, ['aktiva', 'pasiva'], true)
+                || !is_string($adjustment['row_key'] ?? null)
+                || strlen($adjustment['row_key']) > 191
+                || !is_string($adjustment['label'] ?? null)
+                || strlen($adjustment['label']) > 255
+                || !is_numeric($adjustment['value'] ?? null)
+                || (float) $adjustment['value'] < 0
+                || (float) $adjustment['value'] > 9999999999999999.99
+            ) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'adjustments' => 'Format penyesuaian Neraca tidak valid.',
+                ]);
+            }
+
+            $key = $adjustment['side'] . ':' . $adjustment['row_key'];
+            if (isset($seen[$key])) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'adjustments' => 'Terdapat penyesuaian Neraca yang berulang.',
+                ]);
+            }
+            $seen[$key] = true;
+
+            $validated[] = [
+                'side' => $adjustment['side'],
+                'row_key' => $adjustment['row_key'],
+                'label' => $adjustment['label'],
+                'value' => $adjustment['value'],
+            ];
+        }
+
+        return $validated;
+    }
+
+    private function getPreviousFinalNeracaValues(string $module, int $scopeId, string $startDate): array
+    {
+        $state = FinancialReportState::query()
+            ->where('report_type', 'neraca')
+            ->where('module', $module)
+            ->where('scope_id', $scopeId)
+            ->where('status', 'final')
+            ->whereDate('end_date', '<', $startDate)
+            ->orderByDesc('end_date')
+            ->first();
+
+        return $state?->row_values ?? [];
+    }
+
     /**
      * Halaman laporan Laba Rugi
      */
@@ -2317,8 +2694,9 @@ class LaporanController extends Controller
         $startDate = now()->startOfMonth()->format('Y-m-d');
         $endDate = now()->endOfMonth()->format('Y-m-d');
         $module = session('active_project_module');
+        $canReopenReports = auth()->user()->hasRole('keuangan');
 
-        return view('transaksi.laporan.laba_rugi', compact('startDate', 'endDate', 'module'));
+        return view('transaksi.laporan.laba_rugi', compact('startDate', 'endDate', 'module', 'canReopenReports'));
     }
 
     /**
@@ -2338,6 +2716,17 @@ class LaporanController extends Controller
         }
 
         try {
+            $scopeId = $this->getNeracaScopeId($module);
+            if (!$request->boolean('_recalculate')) {
+                $savedState = $this->findFinancialReportState('laba_rugi', $module, $scopeId, $startDate, $endDate);
+                if ($savedState) {
+                    return response()->json(array_merge($savedState->payload, [
+                        'workflow' => $this->financialReportWorkflow($savedState),
+                        'row_values' => $savedState->row_values ?? [],
+                    ]));
+                }
+            }
+
             $query = NotaTransaction::query()
                 ->join('notas', 'nota_transactions.idnota', '=', 'notas.id')
                 ->join('kodetransaksi', 'nota_transactions.idkodetransaksi', '=', 'kodetransaksi.id')
@@ -2512,7 +2901,9 @@ class LaporanController extends Controller
                     'start' => $startDate,
                     'end' => $endDate,
                     'module' => $module
-                ]
+                ],
+                'workflow' => ['status' => null, 'can_reopen' => false],
+                'row_values' => [],
             ]);
         } catch (\Exception $e) {
             \Log::error('Error generating laba rugi:', [
@@ -2604,6 +2995,12 @@ class LaporanController extends Controller
 
     private function getLabaRugiReport(string $startDate, string $endDate, string $module): array
     {
+        $scopeId = $this->getNeracaScopeId($module);
+        $state = $this->findFinancialReportState('laba_rugi', $module, $scopeId, $startDate, $endDate);
+        if ($state) {
+            return $state->payload;
+        }
+
         $response = $this->labaRugiData(new Request([
             'start_date' => $startDate,
             'end_date' => $endDate,
@@ -4034,7 +4431,7 @@ class LaporanController extends Controller
             throw new \Exception('Module tidak dikenali');
         }
 
-        $kasBank = $this->getAktivaKasBank($module, $scopeId);
+        $kasBank = $this->getAktivaKasBank($module, $scopeId, $endDate);
         $piutangUsaha = $this->getAktivaPiutangUsaha($module, $scopeId, $endDate);
         $uangMukaPembelian = $this->getAktivaByKodeTransaksi($module, $scopeId, $endDate, '2012');
         $sewaDibayarDimuka = $this->getAktivaByKodeTransaksi($module, $scopeId, $endDate, '2013');
@@ -4178,17 +4575,37 @@ class LaporanController extends Controller
         ];
     }
 
-    private function getAktivaKasBank(string $module, int $scopeId): float
+    private function getAktivaKasBank(string $module, int $scopeId, string $endDate): float
     {
+        $query = DB::table('rekening')
+            ->select('rekening.idrek', 'rekening.saldoawal');
+
         if ($module === 'company') {
-            return (float) DB::table('rekening')
-                ->where('idcompany', $scopeId)
-                ->whereNull('idproject')
-                ->sum('saldo');
+            $query->where('rekening.idcompany', $scopeId)
+                ->whereNull('rekening.idproject');
+        } else {
+            $companyId = DB::table('projects')->where('id', $scopeId)->value('idcompany');
+            $query->where(function ($accounts) use ($scopeId, $companyId) {
+                $accounts->where('rekening.idproject', $scopeId);
+                if ($companyId) {
+                    $accounts->orWhere(function ($companyAccounts) use ($companyId) {
+                        $companyAccounts->whereNull('rekening.idproject')
+                            ->where('rekening.idcompany', $companyId);
+                    });
+                }
+            });
         }
 
-        $rekenings = $this->getSaldoRekeningProject($scopeId);
-        return (float) collect($rekenings)->sum('saldo_raw');
+        return (float) $query->get()->sum(function ($rekening) use ($endDate) {
+            $closingBalance = DB::table('cashflows')
+                ->where('idrek', $rekening->idrek)
+                ->whereDate('tanggal', '<=', $endDate)
+                ->orderByDesc('tanggal')
+                ->orderByDesc('id')
+                ->value('saldo_akhir');
+
+            return (float) ($closingBalance ?? $rekening->saldoawal ?? 0);
+        });
     }
 
     private function getAktivaPiutangUsaha(string $module, int $scopeId, string $endDate): float

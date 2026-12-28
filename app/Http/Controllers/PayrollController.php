@@ -78,13 +78,14 @@ class PayrollController extends Controller
 
     public function updateManual(Request $request)
     {
-        $data = [$request->field => (float) str_replace(',', '', $request->value)];
-        if($request->has('zakat')){
-            $data['zakat'] = (float) str_replace(',', '', $request->zakat);
-        }
+        $validated = $request->validate([
+            'id' => 'required|integer|exists:payroll,id',
+            'value' => 'required|numeric|min:0',
+        ]);
 
-        Payroll::where('nik', $request->nik)
-            ->update($data);
+        $payroll = Payroll::findOrFail($validated['id']);
+        $payroll->cicilan = $validated['value'];
+        $payroll->save();
 
         return response()->json(['success' => true]);
     }

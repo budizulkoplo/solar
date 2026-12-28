@@ -274,7 +274,10 @@ Route::middleware(['auth', 'verified', 'check.project'])->group(function () {
         Route::get('/neraca/data', [LaporanController::class, 'neracaData'])->name('laporan.neraca.data');
         Route::get('/neraca/export-excel', [LaporanController::class, 'exportNeracaExcel'])->name('laporan.neraca.export-excel');
         Route::get('/neraca/print', [LaporanController::class, 'printNeraca'])->name('laporan.neraca.print');
-        Route::post('/neraca/adjustment', [LaporanController::class, 'saveNeracaAdjustment'])->name('laporan.neraca.adjustment');
+        Route::post('/report/draft', [LaporanController::class, 'saveFinancialReportDraft'])->name('laporan.report.draft');
+        Route::post('/report/finalize', [LaporanController::class, 'finalizeFinancialReport'])->name('laporan.report.finalize');
+        Route::post('/report/reopen', [LaporanController::class, 'reopenFinancialReport'])->name('laporan.report.reopen');
+        Route::post('/report/reset', [LaporanController::class, 'resetFinancialReport'])->name('laporan.report.reset');
         
         Route::get('/laba-rugi', [LaporanController::class, 'labaRugi'])->name('laporan.laba-rugi');
         Route::get('/laba-rugi/data', [LaporanController::class, 'labaRugiData'])->name('laporan.laba-rugi.data');

@@ -46,6 +46,9 @@ Dokumen ini merangkum struktur database aktif project `solar` dan rancangan rela
 - `kodetransaksi`: kode transaksi dan mapping COA/laporan.
 - `neraca_hdr`: struktur neraca.
 - `neraca_adjustments`: koreksi nilai laporan neraca per periode/module/scope tanpa mengubah transaksi asli.
+- `financial_report_states`: snapshot draft/final Neraca dan Laba Rugi per periode/module/scope, termasuk saldo penutup Neraca untuk periode berikutnya.
+
+`financial_report_states` membatasi satu snapshot untuk kombinasi laporan, module, scope, dan periode. `status` bernilai `draft` atau `final`; payload laporan dibangun di server saat disimpan. `finalized_by`/`finalized_at` mencatat finalisasi, sedangkan `reopened_by`/`reopened_at` mencatat pembukaan ulang oleh role `keuangan`. `row_values` menyimpan nilai penutup Neraca dan menjadi saldo awal untuk baris periode-based pada Neraca sesudahnya.
 - `labarugi_hdr`: struktur laba rugi.
 - Tabel backup: `kodetransaksi20251205`, `neraca_hdr_copy1`, `labarugi_hdr_copy1`.
 
@@ -588,7 +591,8 @@ Kolom:
 
 - `tgl_aktif`
 - `nik`
-- komponen gaji: `gajipokok`, `masakerja`, `komunikasi`, `transportasi`, `konsumsi`, `tunj_asuransi`, `jabatan`, `asuransi`
+- komponen gaji: `gajipokok`, `pek_tambahan`, `masakerja`, `komunikasi`, `transportasi`, `konsumsi`, `tunj_asuransi`, `jabatan`, `asuransi`, `zakat`
+- nomor dokumen: `nomor_spk`
 - `verifikasi`
 - timestamps, `deleted_at`
 
@@ -604,6 +608,8 @@ Kolom:
 - rekap waktu: `jmlabsen`, `lembur`, `terlambat`, `cuti`
 - komponen gaji dan potongan: `gajipokok`, `pek_tambahan`, `masakerja`, `komunikasi`, `transportasi`, `konsumsi`, `tunj_asuransi`, `jabatan`, `cicilan`, `asuransi`, `zakat`
 - timestamps, `deleted_at`
+
+Komponen gaji dan potongan selain `cicilan` berasal dari data Master Gaji terbaru berdasarkan `tgl_aktif`, lalu `idgaji`. Hanya `cicilan` yang dapat diubah manual dari halaman Payroll.
 
 ### `bonus`
 

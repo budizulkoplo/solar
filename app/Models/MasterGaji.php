@@ -17,6 +17,7 @@ class MasterGaji extends Model
         'tgl_aktif',
         'nik',
         'gajipokok',
+        'pek_tambahan',
         'masakerja',
         'komunikasi',
         'transportasi',
@@ -24,6 +25,8 @@ class MasterGaji extends Model
         'tunj_asuransi',
         'jabatan',
         'asuransi',
+        'zakat',
+        'nomor_spk',
         'verifikasi',
     ];
 

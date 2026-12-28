@@ -153,11 +153,10 @@ function parseNumber(val){
     // ===============================
     // Update manual ke server
     // ===============================
-    function updatePayroll(nik, field, value, row){
+    function updatePayroll(id, value, row, previousValue){
         let dataToSend = {
             _token : "{{ csrf_token() }}",
-            nik    : nik,
-            field  : field,
+            id     : id,
             value  : value
         };
 
@@ -166,9 +165,13 @@ function parseNumber(val){
                 hitungJumlah(row);
             } else {
                 alert("❌ Gagal update data!");
+                row.find('[data-field="cicilan"]').text(formatRupiah(previousValue));
+                hitungJumlah(row);
             }
         }).fail(()=>{ 
-            alert("⚠️ Gagal terhubung ke server."); 
+            alert("⚠️ Gagal menyimpan cicilan.");
+            row.find('[data-field="cicilan"]').text(formatRupiah(previousValue));
+            hitungJumlah(row);
         });
     }
 
@@ -201,7 +204,7 @@ function parseNumber(val){
                                     parseNumber(r.zakat);
 
                 rows += `
-                <tr data-nik="${r.nik}">
+                <tr data-id="${r.id}">
                     <td class="bg-key">${i+1}</td>
                     <td class="bg-key">
                         <a href="/hris/payroll/slip/${r.id}" target="_blank" class="btn btn-sm btn-success">
@@ -211,18 +214,18 @@ function parseNumber(val){
                     <td class="bg-key" style="text-align:left;">${r.nip}</td>
                     <td class="bg-key" style="text-align:left;">${r.nama}</td>
 
-                    <td contenteditable class="editable pendapatan" data-field="gajipokok">${formatRupiah(r.gajipokok)}</td>
-                    <td contenteditable class="editable pendapatan" data-field="pek_tambahan">${formatRupiah(r.pek_tambahan)}</td>
-                    <td contenteditable class="editable pendapatan" data-field="masakerja">${formatRupiah(r.masakerja)}</td>
-                    <td contenteditable class="editable pendapatan" data-field="komunikasi">${formatRupiah(r.komunikasi)}</td>
-                    <td contenteditable class="editable pendapatan" data-field="transportasi">${formatRupiah(r.transportasi)}</td>
-                    <td contenteditable class="editable pendapatan" data-field="konsumsi">${formatRupiah(r.konsumsi)}</td>
-                    <td contenteditable class="editable pendapatan" data-field="tunj_asuransi">${formatRupiah(r.tunj_asuransi)}</td>
-                    <td contenteditable class="editable pendapatan" data-field="jabatan">${formatRupiah(r.jabatan)}</td>
+                    <td class="pendapatan" data-field="gajipokok">${formatRupiah(r.gajipokok)}</td>
+                    <td class="pendapatan" data-field="pek_tambahan">${formatRupiah(r.pek_tambahan)}</td>
+                    <td class="pendapatan" data-field="masakerja">${formatRupiah(r.masakerja)}</td>
+                    <td class="pendapatan" data-field="komunikasi">${formatRupiah(r.komunikasi)}</td>
+                    <td class="pendapatan" data-field="transportasi">${formatRupiah(r.transportasi)}</td>
+                    <td class="pendapatan" data-field="konsumsi">${formatRupiah(r.konsumsi)}</td>
+                    <td class="pendapatan" data-field="tunj_asuransi">${formatRupiah(r.tunj_asuransi)}</td>
+                    <td class="pendapatan" data-field="jabatan">${formatRupiah(r.jabatan)}</td>
 
                     <td contenteditable class="editable potongan" data-field="cicilan">${formatRupiah(r.cicilan)}</td>
-                    <td contenteditable class="editable potongan" data-field="asuransi">${formatRupiah(r.asuransi)}</td>
-                    <td contenteditable class="editable potongan" data-field="zakat">${formatRupiah(r.zakat)}</td>
+                    <td class="potongan" data-field="asuransi">${formatRupiah(r.asuransi)}</td>
+                    <td class="potongan" data-field="zakat">${formatRupiah(r.zakat)}</td>
 
                     <td class="totalPendapatan bg-total">${formatRupiah(totalPendapatan)}</td>
                     <td class="totalPotongan bg-total">${formatRupiah(totalPotongan)}</td>
@@ -239,7 +242,9 @@ function parseNumber(val){
     // ===============================
     $(document).on('focus','.editable',function(){
         let el = $(this);
-        el.text(cleanNumber(el.text()));
+        let currentValue = cleanNumber(el.text());
+        el.data('previous-value', currentValue);
+        el.text(currentValue);
 
         let range = document.createRange();
         range.selectNodeContents(el[0]);
@@ -254,14 +259,16 @@ function parseNumber(val){
     // ===============================
     $(document).on('blur','.editable',function(){
         let el    = $(this),
-            nik   = el.closest('tr').data('nik'),
-            field = el.data('field'),
+            id    = el.closest('tr').data('id'),
+            previousValue = el.data('previous-value'),
             row   = el.closest('tr');
 
         let value = cleanNumber(el.text());
         el.text(formatRupiah(value));
 
-        updatePayroll(nik, field, value, row);
+        if (value !== previousValue) {
+            updatePayroll(id, value, row, previousValue);
+        }
     });
 
 });

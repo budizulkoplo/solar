@@ -19,6 +19,20 @@
                         <button type="button" class="btn btn-primary btn-sm" id="btnFilter">
                             <i class="bi bi-search"></i> Filter
                         </button>
+                        <button type="button" class="btn btn-outline-primary btn-sm" id="btnSaveDraft">
+                            <i class="bi bi-save"></i> Simpan Draft
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" id="btnResetReport">
+                            <i class="bi bi-arrow-counterclockwise"></i> Reset
+                        </button>
+                        <button type="button" class="btn btn-warning btn-sm" id="btnFinalizeReport">
+                            <i class="bi bi-lock"></i> Finalisasi
+                        </button>
+                        @if ($canReopenReports)
+                            <button type="button" class="btn btn-outline-danger btn-sm d-none" id="btnReopenReport">
+                                <i class="bi bi-unlock"></i> Buka Ulang
+                            </button>
+                        @endif
                         <button type="button" class="btn btn-success btn-sm" id="btnExportExcel">
                             <i class="bi bi-file-earmark-excel"></i> Excel
                         </button>
@@ -104,6 +118,8 @@
 
     <x-slot name="jscustom">
         <script>
+            let latestLabaRugiResponse = null;
+
             function formatRupiah(value) {
                 const number = Number(value || 0);
                 return 'Rp ' + number.toLocaleString('id-ID');
@@ -151,6 +167,8 @@
             }
 
             function loadLabaRugi() {
+                latestLabaRugiResponse = null;
+                $('#btnSaveDraft, #btnResetReport, #btnFinalizeReport, #btnReopenReport').prop('disabled', true);
                 $.get("{{ route('laporan.laba-rugi.data') }}", {
                     start_date: $('#start_date').val(),
                     end_date: $('#end_date').val(),
@@ -162,6 +180,8 @@
                         return;
                     }
 
+                    latestLabaRugiResponse = response;
+                    updateReportActions(response.workflow || {});
                     renderGroups('#tbodyPendapatan', response.data.pendapatan_groups);
                     renderGroups('#tbodyBeban', response.data.beban_groups);
 
@@ -175,6 +195,7 @@
                             <div class="col-md-8">
                                 <strong>Periode:</strong> ${formatDisplayDate(response.period.start)} - ${formatDisplayDate(response.period.end)}
                                 <span class="ms-2 badge bg-secondary">${response.period.module === 'project' ? 'Project' : 'PT/Company'}</span>
+                                ${response.workflow?.status ? `<span class="ms-1 badge ${response.workflow.status === 'final' ? 'bg-dark' : 'bg-warning text-dark'}">${response.workflow.status === 'final' ? 'FINAL' : 'DRAFT'}</span>` : ''}
                             </div>
                             <div class="col-md-4 text-end">
                                 <small class="d-block">Laba Kotor: <strong>${formatRupiah(response.summary.laba_kotor_raw)}</strong></small>
@@ -194,9 +215,65 @@
                 });
             }
 
+            function updateReportActions(workflow) {
+                const isFinal = workflow.status === 'final';
+                $('#btnSaveDraft, #btnResetReport, #btnFinalizeReport').prop('disabled', isFinal);
+                $('#btnReopenReport').toggleClass('d-none', !isFinal);
+            }
+
+            function saveReport(action) {
+                if (!latestLabaRugiResponse) {
+                    return;
+                }
+
+                $.post(action === 'final'
+                    ? "{{ route('laporan.report.finalize') }}"
+                    : "{{ route('laporan.report.draft') }}", {
+                    _token: '{{ csrf_token() }}',
+                    report_type: 'laba_rugi',
+                    module: $('#module').val(),
+                    start_date: $('#start_date').val(),
+                    end_date: $('#end_date').val()
+                }).done(loadLabaRugi).fail(function(xhr) {
+                    alert(xhr.responseJSON?.message || 'Gagal menyimpan laporan Laba Rugi');
+                });
+            }
+
+            function resetReport() {
+                $.post("{{ route('laporan.report.reset') }}", {
+                    _token: '{{ csrf_token() }}',
+                    report_type: 'laba_rugi',
+                    module: $('#module').val(),
+                    start_date: $('#start_date').val(),
+                    end_date: $('#end_date').val()
+                }).done(loadLabaRugi).fail(function(xhr) {
+                    alert(xhr.responseJSON?.message || 'Gagal mereset laporan Laba Rugi');
+                });
+            }
+
+            function reopenReport() {
+                $.post("{{ route('laporan.report.reopen') }}", {
+                    _token: '{{ csrf_token() }}',
+                    report_type: 'laba_rugi',
+                    module: $('#module').val(),
+                    start_date: $('#start_date').val(),
+                    end_date: $('#end_date').val()
+                }).done(loadLabaRugi).fail(function(xhr) {
+                    alert(xhr.responseJSON?.message || 'Gagal membuka kembali laporan Laba Rugi');
+                });
+            }
+
             $(document).ready(function() {
                 $('#btnFilter').on('click', loadLabaRugi);
                 $('#start_date, #end_date, #module').on('change', loadLabaRugi);
+                $('#btnSaveDraft').on('click', () => saveReport('draft'));
+                $('#btnFinalizeReport').on('click', function() {
+                    if (window.confirm('Finalisasi laporan Laba Rugi untuk periode ini?')) {
+                        saveReport('final');
+                    }
+                });
+                $('#btnResetReport').on('click', resetReport);
+                $('#btnReopenReport').on('click', reopenReport);
                 $('#btnExportExcel').on('click', function() {
                     const params = $.param({
                         start_date: $('#start_date').val(),
