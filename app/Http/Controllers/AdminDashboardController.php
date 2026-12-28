@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use App\Models\Nota;
 use App\Models\NotaTransaction;
 use App\Models\Cashflow;
@@ -25,10 +27,13 @@ use App\Models\Penjualan;
 use App\Models\Customer;
 use Yajra\DataTables\Facades\DataTables;
 use Carbon\CarbonPeriod;
+use App\Exports\BalanceLedgerExport;
+use App\Exports\BalanceSnapshotExport;
+use Maatwebsite\Excel\Facades\Excel;
 
 class AdminDashboardController extends Controller
 {
-    public function dashboard()
+    public function dashboard(Request $request)
     {
         $activeModule = session('active_project_module');
         
@@ -36,21 +41,145 @@ class AdminDashboardController extends Controller
         switch($activeModule) {
             case 'project':
             case 'kontruksi':
-                return $this->dashboardProject();
+                return $this->dashboardProject($request);
             case 'hris':
                 return $this->dashboardHRIS();
             case 'agency':
-                return $this->dashboardMarketing();
+                return $this->dashboardMarketing($request);
             default:
                 // Default ke project dashboard
-            return view('dashboard');
+                return view('dashboard');
         }
+    }
+
+    public function exportBalanceLedger(Request $request)
+    {
+        $filters = $this->validateBalanceLedgerFilters($request);
+        $accounts = $this->getBalanceLedgerAccounts();
+        $query = $this->buildBalanceLedgerQuery($accounts->pluck('idrek'), $filters)
+            ->orderBy('cashflows.tanggal')
+            ->orderBy('cashflows.id');
+
+        return Excel::download(
+            new BalanceLedgerExport($query),
+            'ledger-saldo-' . now()->format('Ymd-His') . '.xlsx'
+        );
+    }
+
+    public function exportBalanceSnapshot()
+    {
+        return Excel::download(
+            new BalanceSnapshotExport($this->getBalanceLedgerAccounts()),
+            'saldo-terakhir-' . now()->format('Ymd') . '.xlsx'
+        );
+    }
+
+    private function getBalanceLedgerData(Request $request): array
+    {
+        $filters = $this->validateBalanceLedgerFilters($request);
+        $accounts = $this->getBalanceLedgerAccounts();
+        $ledger = $this->buildBalanceLedgerQuery($accounts->pluck('idrek'), $filters)
+            ->orderByDesc('cashflows.tanggal')
+            ->orderByDesc('cashflows.id')
+            ->paginate(25)
+            ->withQueryString();
+
+        return [
+            'balanceLedger' => $ledger,
+            'balanceLedgerAccounts' => $accounts,
+            'balanceLedgerFilters' => $filters,
+        ];
+    }
+
+    private function validateBalanceLedgerFilters(Request $request): array
+    {
+        return $request->validate([
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date', 'after_or_equal:from'],
+            'account_id' => ['nullable', 'integer'],
+        ]);
+    }
+
+    private function getBalanceLedgerAccounts(): Collection
+    {
+        $module = session('active_project_module');
+        $projectId = session('active_project_id');
+        $companyId = session('active_company_id');
+        $query = Rekening::query()
+            ->select('idrek', 'norek', 'namarek', 'saldo', 'idproject', 'idcompany');
+
+        if ($module === 'company' && $companyId) {
+            $query->where('idcompany', $companyId)
+                ->whereNull('idproject');
+        } elseif (is_numeric($projectId) && Project::whereKey($projectId)->exists()) {
+            $project = Project::find($projectId);
+            $query->where(function ($scope) use ($project) {
+                $scope->where('idproject', $project->id)
+                    ->orWhere(function ($companyScope) use ($project) {
+                        $companyScope->whereNull('idproject')
+                            ->where('idcompany', $project->idcompany);
+                    });
+            });
+        } else {
+            $projectIds = auth()->user()->projects()->pluck('projects.id');
+            if (auth()->user()->hasRole('superadmin')) {
+                $projectIds = Project::query()->pluck('id');
+            }
+
+            $companyIds = Project::whereIn('id', $projectIds)
+                ->whereNotNull('idcompany')
+                ->distinct()
+                ->pluck('idcompany');
+
+            $query->where(function ($scope) use ($projectIds, $companyIds) {
+                $scope->whereIn('idproject', $projectIds)
+                    ->orWhere(function ($companyScope) use ($companyIds) {
+                        $companyScope->whereNull('idproject')
+                            ->whereIn('idcompany', $companyIds);
+                    });
+            });
+        }
+
+        return $query->orderBy('namarek')->get();
+    }
+
+    private function buildBalanceLedgerQuery(Collection $accountIds, array $filters): Builder
+    {
+        $query = DB::table('cashflows')
+            ->join('rekening', 'cashflows.idrek', '=', 'rekening.idrek')
+            ->leftJoin('notas', 'cashflows.idnota', '=', 'notas.id')
+            ->whereIn('cashflows.idrek', $accountIds)
+            ->select([
+                'cashflows.id',
+                'cashflows.tanggal',
+                'cashflows.cashflow',
+                'cashflows.nominal',
+                'cashflows.saldo_awal',
+                'cashflows.saldo_akhir',
+                'cashflows.keterangan',
+                'rekening.norek',
+                'rekening.namarek',
+                'notas.nota_no',
+                'notas.namatransaksi',
+            ]);
+
+        if (!empty($filters['from'])) {
+            $query->where('cashflows.tanggal', '>=', $filters['from']);
+        }
+        if (!empty($filters['to'])) {
+            $query->where('cashflows.tanggal', '<=', $filters['to']);
+        }
+        if (!empty($filters['account_id'])) {
+            $query->where('cashflows.idrek', $filters['account_id']);
+        }
+
+        return $query;
     }
 
     /**
      * Dashboard untuk module Project
      */
-    private function dashboardProject()
+    private function dashboardProject(Request $request)
     {
         $projectId = session('active_project_id');
         $companyId = session('active_company_id');
@@ -73,13 +202,13 @@ class AdminDashboardController extends Controller
             'module' => session('active_project_module') === 'kontruksi' ? 'Konstruksi' : 'Project'
         ];
 
-        return view('dashboard.project', compact(
+        return view('dashboard.project', array_merge(compact(
             'grafikTransaksi',
             'saldoRekening', 
             'cashflowDetail',
             'ringkasan',
             'projectInfo'
-        ));
+        ), $this->getBalanceLedgerData($request)));
     }
 
     /**
@@ -1288,8 +1417,9 @@ class AdminDashboardController extends Controller
         ));
     }
     
-private function dashboardMarketing()
+private function dashboardMarketing(Request $request)
 {
+    $projectId = session('active_project_id');
     $companyId = session('active_company_id');
     
     if (!$companyId) {
@@ -1298,6 +1428,7 @@ private function dashboardMarketing()
     }
     
     $company = CompanyUnit::find($companyId);
+    $saldoRekening = $this->getSaldoRekeningForProject($projectId, $companyId);
     
     // AMBIL SEMUA PROJECT TANPA FILTER - GLOBAL
     $allProjects = Project::where('idcompany', $companyId)->get();
@@ -1319,7 +1450,7 @@ private function dashboardMarketing()
         'periode' => 'Global / Semua Data'
     ];
 
-    return view('dashboard.marketing', compact(
+    return view('dashboard.marketing', array_merge(compact(
         'statistikUnit',
         'statistikBooking', 
         'statistikCustomer',
@@ -1329,8 +1460,9 @@ private function dashboardMarketing()
         'chartData',
         'marketingInfo',
         'company',
-        'allProjects'
-    ));
+        'allProjects',
+        'saldoRekening'
+    ), $this->getBalanceLedgerData($request)));
 }
 
 /**

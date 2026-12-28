@@ -150,6 +150,12 @@
                 </div>
             </div>
             
+            <div class="row mb-4">
+                <div class="col-12">
+                    @include('dashboard.partials.balance-account-card')
+                </div>
+            </div>
+
             <!-- Grafik dan Top Projects -->
             <div class="row mb-4">
                 <!-- Top Projects -->

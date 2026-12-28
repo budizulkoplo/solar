@@ -190,6 +190,8 @@ Tabel penting:
 - `cashflows`: audit mutasi rekening.
 - `rekening`: saldo rekening realtime.
 
+Ledger saldo pada kartu Detail Saldo Rekening dashboard Project dan Agency membaca mutasi dari `cashflows`, menampilkan saldo awal/akhir tersimpan dalam dialog lebar, dan menyediakan ekspor Excel untuk ledger maupun snapshot saldo terakhir. Scope mengikuti PT/project aktif; pada dashboard tanpa konteks aktif, rekening dibatasi ke project yang diberikan kepada pengguna. Filter tanggal dan rekening diterapkan pada ekspor ledger.
+
 ## Alur Toko
 
 Pembelian toko:

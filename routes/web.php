@@ -115,6 +115,12 @@ Route::middleware(['auth', 'verified', 'check.project'])->group(function () {
     Route::get('/dashboard', [AdminDashboardController::class, 'dashboard'])
         ->middleware('global.app:admin')
         ->name('dashboard');
+    Route::get('/dashboard/ledger/export', [AdminDashboardController::class, 'exportBalanceLedger'])
+        ->middleware('global.app:admin')
+        ->name('dashboard.ledger.export');
+    Route::get('/dashboard/saldo/export', [AdminDashboardController::class, 'exportBalanceSnapshot'])
+        ->middleware('global.app:admin')
+        ->name('dashboard.saldo.export');
     Route::get('/dashboard/chart-data', [AdminDashboardController::class, 'getChartData'])
         ->middleware('global.app:admin')
         ->name('dashboard.chart_data');

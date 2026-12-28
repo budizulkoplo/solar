@@ -92,6 +92,8 @@ class GlobalApp
             'profile.upload',
             'dashboard.chart_data',
             'dashboard.pesananHariIniData',
+            'dashboard.ledger.export',
+            'dashboard.saldo.export',
         ];
 
         $currentRoute = strtolower($request->route()->getName() ?? '');
