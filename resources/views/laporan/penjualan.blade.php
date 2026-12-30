@@ -46,8 +46,8 @@
                                 <button type="submit" class="btn btn-sm btn-primary">
                                     <i class="bi bi-funnel"></i> Filter
                                 </button>
-                                <button type="button" class="btn btn-sm btn-success" id="btnExportPDF">
-                                    <i class="bi bi-file-pdf"></i> Export PDF
+                                <button type="button" class="btn btn-sm btn-success" id="btnExportExcel">
+                                    <i class="bi bi-file-earmark-excel"></i> Download Excel
                                 </button>
                                 <button type="button" class="btn btn-sm btn-secondary" id="btnResetFilter">
                                     <i class="bi bi-arrow-clockwise"></i> Reset
@@ -308,8 +308,8 @@
                     loadStatistics();
                 });
                 
-                // Export PDF
-                $('#btnExportPDF').click(function() {
+                // Download Excel
+                $('#btnExportExcel').click(function() {
                     const params = {
                         start_date: $('#start_date').val(),
                         end_date: $('#end_date').val(),
@@ -318,7 +318,7 @@
                     };
                     
                     const queryString = $.param(params);
-                    window.open("{{ route('laporan.export.penjualan.pdf') }}?" + queryString, '_blank');
+                    window.location.href = "{{ route('laporan.export.penjualan.excel') }}?" + queryString;
                 });
                 
                 // Reset filter

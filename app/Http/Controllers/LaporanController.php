@@ -31,6 +31,7 @@ use App\Models\FinancialReportState;
 use Yajra\DataTables\Facades\DataTables;
 use App\Exports\VisitExport;
 use App\Exports\CashflowDetailExport;
+use App\Exports\PenjualanExport;
 use Maatwebsite\Excel\Facades\Excel;
 
 class LaporanController extends Controller
@@ -1597,29 +1598,7 @@ class LaporanController extends Controller
      */
     private function getDataPenjualan(Request $request)
     {
-        $query = Penjualan::with([
-            'unitDetail.unit.project',
-            'customer'
-        ]);
-        
-        // Apply filters
-        if ($request->filled('start_date')) {
-            $query->whereDate('tanggal_akad', '>=', $request->start_date);
-        }
-        
-        if ($request->filled('end_date')) {
-            $query->whereDate('tanggal_akad', '<=', $request->end_date);
-        }
-        
-        if ($request->filled('project_id')) {
-            $query->whereHas('unitDetail.unit', function($q) use ($request) {
-                $q->where('idproject', $request->project_id);
-            });
-        }
-        
-        if ($request->filled('metode_pembayaran')) {
-            $query->where('metode_pembayaran', $request->metode_pembayaran);
-        }
+        $query = $this->queryPenjualan($request);
         
         return DataTables::of($query) // PERBAIKAN: HAPUS \App\Models\
             ->addIndexColumn()
@@ -1662,10 +1641,7 @@ class LaporanController extends Controller
             ->make(true);
     }
     
-    /**
-     * Export penjualan to PDF
-     */
-    public function exportPenjualanPDF(Request $request)
+    private function queryPenjualan(Request $request)
     {
         $query = Penjualan::with([
             'unitDetail.unit.project',
@@ -1690,29 +1666,16 @@ class LaporanController extends Controller
         if ($request->filled('metode_pembayaran')) {
             $query->where('metode_pembayaran', $request->metode_pembayaran);
         }
-        
-        $penjualans = $query->get();
-        
-        // Calculate totals
-        $totalHargaJual = $penjualans->sum('harga_jual');
-        $totalDp = $penjualans->sum('dp_awal');
-        $totalPenjualan = $penjualans->count();
-        
-        $data = [
-            'penjualans' => $penjualans,
-            'start_date' => $request->start_date,
-            'end_date' => $request->end_date,
-            'total_harga_jual' => $totalHargaJual,
-            'total_dp' => $totalDp,
-            'total_penjualan' => $totalPenjualan,
-            'filter_project' => $request->project_id ? Project::find($request->project_id)->namaproject ?? 'Semua' : 'Semua',
-            'filter_metode' => $request->metode_pembayaran ? ucfirst($request->metode_pembayaran) : 'Semua'
-        ];
-        
-        $pdf = PDF::loadView('laporan.pdf.penjualan', $data);
-        
-        $filename = 'laporan-penjualan-' . date('Y-m-d') . '.pdf';
-        return $pdf->download($filename);
+
+        return $query;
+    }
+
+    public function exportPenjualanExcel(Request $request)
+    {
+        $penjualans = $this->queryPenjualan($request)->get();
+        $filename = 'laporan-penjualan-' . date('Y-m-d') . '.xlsx';
+
+        return Excel::download(new PenjualanExport($penjualans), $filename);
     }
 
     public function unitStatusUpdates(Request $request)

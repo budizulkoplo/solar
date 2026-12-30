@@ -267,7 +267,7 @@ Route::middleware(['auth', 'verified', 'check.project'])->group(function () {
         Route::get('/penjualan', [LaporanController::class, 'penjualan'])->name('laporan.penjualan');
         Route::get('/update-status-unit', [LaporanController::class, 'unitStatusUpdates'])->name('laporan.unit-status-updates');
         Route::get('/export-bookings-pdf', [LaporanController::class, 'exportBookingsPDF'])->name('laporan.export.bookings.pdf');
-        Route::get('/export-penjualan-pdf', [LaporanController::class, 'exportPenjualanPDF'])->name('laporan.export.penjualan.pdf');
+        Route::get('/export-penjualan-excel', [LaporanController::class, 'exportPenjualanExcel'])->name('laporan.export.penjualan.excel');
         Route::get('/statistics', [LaporanController::class, 'getStatistics'])->name('laporan.statistics');
 
         Route::get('/neraca', [LaporanController::class, 'neraca'])->name('laporan.neraca');
