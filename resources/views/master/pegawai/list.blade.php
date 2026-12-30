@@ -91,6 +91,7 @@
                                     <option value="Project Administrator">Project Administrator</option>
                                     <option value="Marketing Manager">Marketing Manager</option>
                                     <option value="Marketing">Marketing</option>
+                                    <option value="Engineering">Engineering</option>
                                 </select>
                             </div>
 
