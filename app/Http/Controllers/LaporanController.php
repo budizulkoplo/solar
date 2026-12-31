@@ -4030,7 +4030,7 @@ class LaporanController extends Controller
                 throw new \Exception('Company ID tidak ditemukan');
             }
 
-            $projects = Project::query()
+            $projects = Project::withTrashed()
                 ->where('idcompany', $companyId)
                 ->pluck('id');
 
